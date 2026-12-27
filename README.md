@@ -8,10 +8,10 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>A game design and development agent for RPG Maker</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.1/Tsukuru-0.11.1-windows-x64.exe">Download for Windows x64</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.1">v0.11.1 Preview</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.3/Tsukuru-0.11.3-windows-x64.exe">Download for Windows x64</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.3">v0.11.3 Preview</a> &nbsp;·&nbsp;
   <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.1/Tsukuru-0.11.1-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.3/Tsukuru-0.11.3-windows-x64.exe.sha256">SHA-256</a>
 </p>
 
 Plan a quest, draft its events and test the route a player will take. Tsukuru reads your project files and keeps proposed changes in a draft until you apply them.
@@ -40,6 +40,8 @@ Choose **Open project** and select the RPG Maker project file. The local assista
 > Check whether the ticket seller can charge the player twice. Trace the purchase, cancellation and return visit. Show me the event pages before changing anything.
 
 Use **Project plan** to define stages and checks. **Project notes** keeps rules, alternate names and past decisions together. Open **Drafts & backups** from the project menu to inspect the diff, save a copy or apply changes.
+
+MV and MZ users can open [Studio → Sprite Forge](docs/guide.md#optional-sprite-forge) to preview a walk cycle or import Agent Sprite Forge frames. This is optional.
 
 ## Engine coverage
 

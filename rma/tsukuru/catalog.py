@@ -28,6 +28,12 @@ event = {"mapId": pos, "eventId": pos}
 arr = {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 24}
 NEW = [
     definition(
+        "sprite_report",
+        "检查 MV/MZ 单人行走图，包括草稿。传入含 $ 的 character，不加 .png。返回 12 帧落脚位置、重复帧和透明度警告。",
+        {"character": text},
+        ["character"],
+    ),
+    definition(
         "ask_project",
         "用名称、对白片段或编号查询事件位置、路线、奖励、传送与开关变量引用。只读。",
         {"query": text, "language": {"type": "string", "enum": ["zh-CN", "en"]}},
@@ -250,28 +256,50 @@ def assets(p, name, a):
     if name == "sprites":
         issues = []
         rows = []
-        for sprite in p.sheets:
-            f = child(
-                p.root,
-                ("Graphics/Characters/" if p.legacy else "img/characters/")
-                + sprite
-                + ".png",
-            )
+        from .sprite_forge import sheet_image, report
+
+        for sprite in sorted(
+            p.sheets, key=lambda s: ("img/characters/" + s + ".png") not in p.assets
+        ):
             try:
-                with Image.open(f) as image:
-                    w, h = image.size
+                draft = ("img/characters/" + sprite + ".png") in p.assets
+                if draft:
+                    img = sheet_image(p, sprite)
+                    w, h = img.size
+                else:
+                    file = child(
+                        p.root,
+                        ("Graphics/Characters/" if p.legacy else "img/characters/")
+                        + sprite
+                        + ".png",
+                    )
+                    with Image.open(file, formats=["PNG"]) as image:
+                        w, h = image.size
+                single = sprite.lstrip("!").startswith("$")
                 cols, lines = (
-                    (4, 4)
-                    if p.version == "XP"
-                    else (3, 4)
-                    if sprite.lstrip("!").startswith("$")
-                    else (12, 8)
+                    (4, 4) if p.version == "XP" else (3, 4) if single else (12, 8)
+                )
+                row = dict(
+                    name=sprite,
+                    frame=[w // cols, h // lines],
+                    single=single,
+                    size=[w, h],
+                    draft=draft,
                 )
                 if w % cols or h % lines:
                     issues.append(dict(file=sprite, error="角色帧尺寸不整除"))
-                rows.append(dict(name=sprite, frame=[w // cols, h // lines]))
-            except OSError:
-                issues.append(dict(file=sprite, error="图像无法读取"))
+                elif draft and single:
+                    row.update(report(img))
+                rows.append(row)
+            except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                issues.append(
+                    dict(
+                        file=sprite,
+                        error=str(exc)
+                        if isinstance(exc, ValueError)
+                        else "图像无法读取",
+                    )
+                )
         return dict(
             count=len(rows), rows=rows[:80], issueCount=len(issues), issues=issues
         )
@@ -345,6 +373,12 @@ def assets(p, name, a):
 def tool(p, name, a):
     if editing(name):
         return p.stage(name, a)
+    if name == "sprite_report":
+        from .sprite_forge import sheet_image, report
+
+        sprite = a["character"]
+        check(sprite.lstrip("!").startswith("$"), "请指定单人行走图。")
+        return dict(character=sprite, **report(sheet_image(p, sprite)))
     if name == "ask_project":
         from .ask import ask
 

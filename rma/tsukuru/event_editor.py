@@ -65,6 +65,7 @@ class EventEditor(QDialog):
             self.name = line(self.L("角色名称", "Name"))
             self.name.setMaxLength(100)
             self.name.setText(self.fields.get("name", ""))
+            self.art = None
             self.sprite = choose()
             self.sprite.addItem(self.L("无行走图", "No sprite"), "")
             for sheet in sorted(self.p.sheets):
@@ -96,9 +97,14 @@ class EventEditor(QDialog):
                 (card, 1),
                 row(label("X"), (self.x, 1), label("Y"), (self.y, 1)),
             )
+            self.workshop = btn(self.L("工坊", "Forge"), self.design)
+            self.workshop.setToolTip(self.L("行走图工坊", "Sprite Forge"))
+            self.workshop.setVisible(not self.p.legacy)
+            if self.fields.get("art"):
+                self.attach(self.fields["art"])
             right = box(
                 self.name,
-                row((self.sprite, 1), self.index),
+                row((self.sprite, 1), self.index, self.workshop),
                 label(self.L("初次交谈", "First visit"), "muted"),
                 (self.text, 1),
                 label(self.L("再次交谈", "Return visit"), "muted"),
@@ -123,6 +129,28 @@ class EventEditor(QDialog):
                 space=16,
             )
         )
+        self.validate()
+
+    def design(self):
+        self.w.open_forge(
+            dict(name=self.name.text(), forge=self.fields.get("forge", {})), self
+        )
+
+    def attach(self, art):
+        import base64
+        from PySide6.QtGui import QPixmap, QIcon
+        from PySide6.QtCore import QSize
+
+        if self.art:
+            self.sprite.removeItem(self.sprite.findData("$" + self.art["name"]))
+        self.art = art
+        sprite = "$" + art["name"]
+        pix = QPixmap()
+        pix.loadFromData(base64.b64decode(art["png"]), "PNG")
+        frame = pix.copy(pix.width() // 3, 0, pix.width() // 3, pix.height() // 4)
+        self.sprite.setIconSize(QSize(28, 28))
+        self.sprite.addItem(QIcon(frame), sprite, sprite)
+        self.sprite.setCurrentIndex(self.sprite.count() - 1)
         self.validate()
 
     def sprite_changed(self):
@@ -255,12 +283,20 @@ class EventEditor(QDialog):
             )
             if self.again.toPlainText().strip():
                 args["repeatText"] = self.again.toPlainText()
+        art = None
+        if (
+            not self.e
+            and self.art
+            and self.sprite.currentData() == "$" + self.art["name"]
+        ):
+            art = self.art
         self.save.setEnabled(False)
 
         async def submit():
             try:
                 await self.w.ws.handle(
-                    "manual", self.w.payload(rev=self.rev, method=method, args=args)
+                    "manual",
+                    self.w.payload(rev=self.rev, method=method, args=args, sprite=art),
                 )
                 return True
             except ValueError as err:

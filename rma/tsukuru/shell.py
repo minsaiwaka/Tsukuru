@@ -713,6 +713,11 @@ class Shell:
             self.studio,
             [
                 (self.L("创建角色", "Create NPC"), self.create_prompt),
+                *(
+                    []
+                    if self.e.project.legacy
+                    else [(self.L("行走图工坊", "Sprite Forge"), self.open_forge)]
+                ),
                 (self.L("战斗与经济", "Battle & economy"), lambda: self.goto(3)),
                 (self.L("制作计划", "Project plan"), lambda: self.goto(2)),
                 (self.L("草稿与备份", "Drafts & backups"), lambda: self.goto(5)),

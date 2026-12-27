@@ -98,6 +98,42 @@ def ask(
         lines.append(tr("没有找到指定编号的事件。", "No such event on this map."))
         choices([event_ref(p, mid, e) for e in filter(None, p.map(mid)["events"])])
         return finish()
+    if "forge" in kinds and not readonly:
+        if p.legacy:
+            lines.append(
+                tr(
+                    "行走图工坊支持 MV 和 MZ 工程。",
+                    "Sprite Forge supports MV and MZ projects.",
+                )
+            )
+        else:
+            from .sprite_art import parse_options
+
+            opts = fields(text)
+            opts["forge"] = parse_options(q)
+            if data["createNpc"] and ("text" in opts or "x" in opts):
+                lines.append(
+                    tr(
+                        f"在{display(p.name(mid))}创建角色。",
+                        f"Create an NPC in {display(p.name(mid))}.",
+                    )
+                )
+                add(
+                    "new",
+                    "选择位置与行走图",
+                    "Location & sprite",
+                    mapId=mid,
+                    fields=opts,
+                )
+            else:
+                lines.append(
+                    tr(
+                        "四方向行走图 · 每个方向 3 帧",
+                        "Four directions · 3 frames each",
+                    )
+                )
+                add("forge", "预览行走图", "Preview walk cycle", fields=opts)
+        return finish()
     if data["createNpc"] and not readonly and "transfer" not in kinds:
         if len(mids) > 1:
             lines.append(tr("选择放置角色的地图。", "Choose a map for the character."))

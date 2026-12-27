@@ -6,6 +6,15 @@
 
 [← Tsukuru](README.md)
 
+## 0.11.3 · Preview
+
+- **Studio → Sprite Forge** is an optional MV/MZ workshop. Pick from four original presets, change hair, outfit, accessories and colours, or import artwork. The existing character tool remains the default.
+- Import four-row PNGs, Agent Sprite Forge animation manifests or tagged Aseprite atlases. Check foot alignment and duplicate poses, preview all directions and export a single-character PNG or a Sprite Forge frame pack.
+- Pending sheets now appear in the character picker. A sheet and its NPC can be staged and undone together.
+- Agent tools are task-specific. MCP clients can opt in with `--mcp --sprite-forge`.
+
+[Guide](docs/guide.md#optional-sprite-forge) · [Validation](docs/validation.md) · [Credits](rma/THIRD_PARTY_NOTICES.md)
+
 ## 0.11.1 · Preview
 
 - Ask the local assistant about event paths, dialogue, repeat rewards, transfers and references. Resolve names, IDs, aliases, dialogue fragments and follow-ups. Choose between duplicate names.

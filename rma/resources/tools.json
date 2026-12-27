@@ -2508,6 +2508,100 @@
     }
   },
   {
+    "name": "draft_forge_character",
+    "description": "仅用户指定 Sprite Forge / 行走图工坊时使用。生成四向行走图草稿，返回 character、frame、file、warnings、sha256。宽高指单帧。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "hair": {
+          "type": "string",
+          "description": "#RRGGBB",
+          "minLength": 7,
+          "maxLength": 7
+        },
+        "coat": {
+          "type": "string",
+          "description": "#RRGGBB",
+          "minLength": 7,
+          "maxLength": 7
+        },
+        "accent": {
+          "type": "string",
+          "description": "#RRGGBB",
+          "minLength": 7,
+          "maxLength": 7
+        },
+        "skin": {
+          "type": "string",
+          "description": "#RRGGBB",
+          "minLength": 7,
+          "maxLength": 7
+        },
+        "boots": {
+          "type": "string",
+          "description": "#RRGGBB",
+          "minLength": 7,
+          "maxLength": 7
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 24,
+          "maximum": 192
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 24,
+          "maximum": 192
+        },
+        "style": {
+          "type": "string",
+          "enum": [
+            "short",
+            "bob",
+            "long",
+            "ponytail"
+          ]
+        },
+        "outfit": {
+          "type": "string",
+          "enum": [
+            "jacket",
+            "tunic",
+            "cloak"
+          ]
+        },
+        "accessory": {
+          "type": "string",
+          "enum": [
+            "scarf",
+            "cap",
+            "hood",
+            "satchel",
+            "none"
+          ]
+        },
+        "preset": {
+          "type": "string",
+          "enum": [
+            "courier",
+            "ranger",
+            "mage",
+            "sailor"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "draft_character",
     "description": "生成四方向三帧简易角色图。",
     "parameters": {

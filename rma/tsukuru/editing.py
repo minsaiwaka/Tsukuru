@@ -588,6 +588,10 @@ def asset(p, name, a):
         check(re.fullmatch(r"[a-zA-Z][\w-]*", filename), "请使用英文插件文件名。")
         rel = f"js/plugins/{filename}.js"
         data = a["source"].encode()
+    elif name in ("draft_forge_character", "import_sprite"):
+        from .sprite_forge import stage_sheet
+
+        return stage_sheet(p, name, a)
     elif name in ("draft_pixel", "draft_character"):
         from PIL import Image, ImageDraw
 
@@ -650,4 +654,6 @@ def asset(p, name, a):
         "目标文件已存在。",
     )
     p.assets[rel] = data
+    if rel.startswith("img/characters/"):
+        p.sheets.append("$" + filename)
     return rel

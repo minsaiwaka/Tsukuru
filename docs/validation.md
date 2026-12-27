@@ -1,3 +1,32 @@
+# Tsukuru 0.11.3 验证记录
+
+[使用手册](guide.zh-CN.md) · [工坊专项测试](../rma/test/test_forge.py) · [上游往返测试](../rma/test/forge_roundtrip.py) · [第三方声明](../rma/THIRD_PARTY_NOTICES.md)
+
+## 发布前复核
+
+Windows x64、CPython 3.12。连续三次运行完整测试。Windows 单文件程序在 PATH 仅含系统目录的环境中以三种缩放设置分别自检。
+
+| 运行 | 自动化测试 | Windows 单文件版 | Qt 缩放参数 |
+| --- | --- | --- | --- |
+| 第一次 | 97 / 97 | 42 / 42 | 默认 |
+| 第二次 | 97 / 97 | 42 / 42 | 0.75 |
+| 第三次 | 97 / 97 | 42 / 42 | 1.25 |
+
+## 默认流程与选择
+
+- **与 0.11.1 对照**　默认 MCP 的 68 个工具定义全部相同。同一组参数调用 `draft_character` 生成的 PNG 逐字节一致。[五组常规任务](../rma/test/agent_comparison.py)的首轮请求大小和工具数量相同。模型调用使用本机模拟服务。
+- **可选入口**　验证「制作 → 行走图工坊」「创建角色 → 工坊」、明确指定工坊、否定指令、任务中取消及 MCP 显式启用。退出工坊或取消角色创建后，草稿中没有新增图片。确认后可将图片和 NPC 一起撤销。
+- **打包检查**　核对 EXE 中的工具定义、第三方声明和 Agent Sprite Forge 的 MIT 许可证，均与源文件逐字节一致。
+
+## 行走图与工程
+
+- **图像**　检查四套预设的 48 帧。单帧 48 × 48 像素，四张图均无半透明像素或孤立像素。核对[中文界面](forge-zh.png)、[英文界面](forge-en.png)和[创建角色](npc-zh.png)。
+- **格式往返**　使用 [Agent Sprite Forge d8a39eb](https://github.com/0x0funky/agent-sprite-forge/tree/d8a39eb98e0ce78d101f70b383ac660b5221348b) 的 `build_animation_clips.py` 与 `export_engine.py` 构建信使的动画清单和 Aseprite 图集。关闭脚底对齐后，原始帧包、构建清单、图集三种输入各自读回的 12 帧 RGBA 像素均与原图一致。
+- **工程读写**　MV、MZ 临时工程验证草稿、写入、重开与图像引用。MV 1.6.1 临时副本中，两名使用工坊行走图的 NPC 交互后分别收到 15 和 30 金币的回执。MZ 验证范围为工程文件读写。
+- **回归**　11 组验收、12 次阶段检查结果符合预期。MV 临时副本验证跨图传送，VX Ace 三份样例副本验证传送修改与回读。
+
+---
+
 # Tsukuru 0.11.1 验证记录
 
 [使用手册](guide.zh-CN.md) · [User guide](guide.md) · [任务理解测试](../rma/test/test_assistant.py) · [对照脚本](../rma/test/agent_comparison.py)

@@ -25,6 +25,18 @@ Choose **Local assistant** below the prompt. English and Chinese project queries
 
 For multi-step model tasks, the assistant can show a checklist and request extra tools. A request such as “Check only, do not edit” blocks writes for that turn. Repeated calls with unchanged results trigger a correction and then a stop if the loop continues.
 
+## Optional Sprite Forge
+
+For MV and MZ, open **Studio → Sprite Forge** or select **Forge** in the NPC editor. The workshop runs locally. Choose an original preset, adjust hair, clothing, accessories and colours, or import an existing sheet. Preview each direction at the selected rate. The default cycle plays centre, right, centre, left at 150 ms per step.
+
+![Sprite Forge](forge-en.png)
+
+**Add to draft** stages the sheet. **Place NPC** stages the sheet and event together after editing the NPC. Undo removes both. **Export** saves a single-character PNG or a Sprite Forge ZIP containing 12 transparent frames and `clips.json` for the upstream builder. Extract the ZIP before opening its manifest.
+
+- PNG input uses four rows in down, left, right, up order and 3–32 columns. Frame dimensions are 24–192 px per side. Exact colour removal and foot alignment are optional.
+- For built `animation-clips.json` v1/v2 or single-page Aseprite JSON, keep referenced PNGs below the manifest directory. Use untrimmed, unrotated frames and tags `walk_down`, `walk_left`, `walk_right`, `walk_up`. Three-frame clips use RPG Maker column order. Longer cycles start at rest and are sampled at 75%, 0% and 25% of duration.
+- Ask for Sprite Forge explicitly to use it in an agent task. MCP clients can opt in to `draft_forge_character` and `sprite_report` using `--mcp --sprite-forge`. Standard tasks retain the original tools.
+
 ## Connecting a model
 
 Open **Models**, choose a provider and enter the model ID. Local servers use a full endpoint URL. For tool use, choose a model with function calling and leave **Chat only** off. The response language is independent of the interface language.

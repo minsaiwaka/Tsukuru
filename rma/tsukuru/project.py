@@ -369,6 +369,7 @@ class Project:
         p.maps = self.maps.copy()
         p.db = self.db.copy()
         p.assets = self.assets.copy()
+        p.sheets = self.sheets.copy()
         p.edits = self.edits[:]
         p.changed = set(self.changed)
         p.touched = set()
@@ -409,7 +410,9 @@ class Project:
         from .editing import edit
 
         work = self.fork()
-        summary = edit(work, name, args)
+        result = edit(work, name, args)
+        extra = result if isinstance(result, dict) else {}
+        summary = extra.pop("summary") if extra else result
         work.rev = uuid.uuid4().hex
         self.__dict__.update(work.__dict__)
         self.edits.append(
@@ -420,7 +423,7 @@ class Project:
                 files=sorted(self.changed | self.assets.keys()),
             )
         )
-        return dict(summary=summary, changes=1, revision=self.rev)
+        return dict(summary=summary, changes=1, revision=self.rev, **extra)
 
     def findings(self, prior):
         return [

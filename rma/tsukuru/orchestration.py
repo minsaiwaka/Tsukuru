@@ -11,7 +11,12 @@ import re
 from .store import check, sha
 
 CORE = "project ask_project inspect_map search_project select_tools recall_project set_goals write_todos verify audit read_skill".split()
+FORGE = re.compile(
+    r"(?<![a-z])(?:agent[-_ ]*)?sprite[-_ ]*forge(?![a-z])|行走图工坊|精灵工坊", re.I
+)
+FORGE_TOOLS = ("draft_forge_character", "sprite_report")
 GROUPS = {
+    "forge": "draft_forge_character sprite_report sprites draft_event inspect_cell",
     "route": "route_trials pathfind journey inspect_cell event_contact trace_quest map_layout review_layers",
     "event": "review_events explore_event simulate_events trace_quest references revise_event revise_page draft_event",
     "dialogue": "review_story revise_dialogue revise_event review_scene draft_scene draft_event experience_review",
@@ -24,6 +29,7 @@ GROUPS = {
     "plan": "plan_production game_plan review_game knowledge rm_guide suggest_fact vault_search draft_document",
 }
 PATTERNS = {
+    "forge": FORGE.pattern,
     "route": r"怎么走|怎么去|能到|到达|走到|通往|寻路|路径|路线|路程|多远|几步|怎么过去|走不|可达|动线|route|path|reach|walk|get to|steps",
     "dialogue": r"对白|台词|对话|说什么|说了|说[「“\"]|文本|剧情|dialog|speech|says?|lines?|text",
     "transfer": r"传送|场所移动|转移玩家|落点|回程|出口|入口|去不了|门往|teleport|transfer|landing|exits?|door",
@@ -43,7 +49,16 @@ READ_ONLY = re.compile(
 
 
 def intents(text):
-    return [k for k, pattern in PATTERNS.items() if re.search(pattern, text, re.I)]
+    groups = [k for k, pattern in PATTERNS.items() if re.search(pattern, text, re.I)]
+    if "forge" in groups and re.search(
+        r"(?:不用|别用|别使用|禁止|关闭|无需|不要|别开|不使用|不需要|不启用|取消|跳过|skip|without|no\b|do not|don['’]t|disable).{0,12}(?:"
+        + FORGE.pattern
+        + ")",
+        text,
+        re.I,
+    ):
+        groups.remove("forge")
+    return groups
 
 
 def restricted(name):

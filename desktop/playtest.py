@@ -38,6 +38,14 @@ async def main():
         p = Project(dest)
         mid, x, y = p.start
         for i, offset in enumerate([-2, 2], 1):
+            appearance = {}
+            if "--forge" in sys.argv:
+                sprite = p.stage(
+                    "draft_forge_character",
+                    dict(name=f"Walker{i}", preset="courier" if i == 1 else "ranger"),
+                )
+                assert not sprite["warnings"] and sprite["frames"] == 12
+                appearance = dict(character=sprite["character"], characterIndex=0)
             p.stage(
                 "draft_event",
                 dict(
@@ -47,6 +55,7 @@ async def main():
                     mapId=mid,
                     x=x + offset,
                     y=y,
+                    **appearance,
                 ),
             )
             p.event(mid, i)["pages"][0]["list"].insert(

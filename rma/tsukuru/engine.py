@@ -238,10 +238,29 @@ class Engine:
                 entry = d["log"][-1]
                 method, args = entry["name"], entry["args"]
                 check(
-                    method in ("revise_event", "revise_dialogue", "draft_event"),
+                    method
+                    in (
+                        "revise_event",
+                        "revise_dialogue",
+                        "draft_event",
+                        "import_sprite",
+                    ),
                     "不支持此操作。",
                 )
-                validate(registry(p)[method]["parameters"], args)
+                if method != "import_sprite":
+                    validate(registry(p)[method]["parameters"], args)
+                if method == "draft_event" and len(d["log"]) > 1:
+                    prior = d["log"][-2]
+                    if (
+                        prior["taskId"] == entry["taskId"]
+                        and prior["name"] == "import_sprite"
+                    ):
+                        added = candidate.stage("import_sprite", prior["args"])
+                        check(
+                            added["character"] == args.get("character")
+                            and not args.get("characterIndex"),
+                            "角色图与事件不一致。",
+                        )
                 if method == "draft_event":
                     from .routes import Grid
                     from .transfers import landing
@@ -261,7 +280,7 @@ class Engine:
                     )
                     if args.get("character"):
                         check(
-                            args["character"] in p.sheets
+                            args["character"] in candidate.sheets
                             and 0 <= args.get("characterIndex", 0) <= 7,
                             "请选择工程内的行走图。",
                         )
@@ -320,7 +339,7 @@ class Engine:
                         )
                     )
                 else:
-                    diff = f"{len(old)} → {len(b)} bytes"
+                    diff = f"{f}   {len(old)} → {len(b)} bytes"
                 result.append(diff)
             return "\n".join(result)
         if op in ("export", "apply"):

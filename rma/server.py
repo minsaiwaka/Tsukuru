@@ -12,7 +12,10 @@ from tsukuru.store import dump
 from tsukuru.tools import local, project_path
 
 
-async def mcp(engine):
+async def mcp(engine, forge=False):
+    from tsukuru.orchestration import FORGE_TOOLS
+
+    excluded = () if forge else FORGE_TOOLS
 
     async def handle(method, params):
         if method == "initialize":
@@ -33,11 +36,16 @@ async def mcp(engine):
                         "inputSchema": t["parameters"],
                     }
                     for t in defs
+                    if t["name"] not in excluded
                 ]
             }
         if method == "tools/call":
             try:
                 name = params["name"]
+                if name in excluded:
+                    raise ValueError(
+                        "Sprite Forge is disabled. Start MCP with --sprite-forge."
+                    )
                 args = params.get("arguments") or {}
                 data = await engine.call("invoke", name=name, args=args)
                 return {"content": [{"type": "text", "text": dump(data)[:35000]}]}
@@ -141,7 +149,14 @@ def main():
     )
     group.add_argument("--layout", type=int, metavar="MAP")
     group.add_argument("--experience", type=int, metavar="MAP")
+    parser.add_argument(
+        "--sprite-forge",
+        action="store_true",
+        help="Enable optional Sprite Forge tools for MCP",
+    )
     opts = parser.parse_args()
+    if opts.sprite_forge and not opts.mcp:
+        parser.error("--sprite-forge requires --mcp.")
     if opts.project and opts.demo:
         parser.error("Choose a project or --demo.")
     standalone = bool(
@@ -175,7 +190,7 @@ async def execute(opts, standalone):
             return await serve(engine, opts)
         info = await engine.call("open", root=project_path(opts.project))
         if opts.mcp:
-            return await mcp(engine)
+            return await mcp(engine, opts.sprite_forge)
         if opts.ask is not None:
             print(
                 json.dumps(

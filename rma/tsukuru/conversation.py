@@ -157,6 +157,8 @@ class Conversation:
             self.prompt.setFocus()
         elif op == "choose":
             self.local_question(question, ref)
+        elif op == "forge":
+            self.open_forge(a.get("fields"))
         elif op in ("new", "edit"):
             self.open_editor(mid, ref, a.get("fields"))
         elif op in ("battle", "settings", "plan"):
@@ -186,6 +188,14 @@ class Conversation:
                 self.action("focus", lambda _: QTimer.singleShot(0, show), mapId=mid)
             else:
                 show()
+
+    def open_forge(self, fields=None, editor=None):
+        if self.busy or self.e.project.legacy:
+            return
+        from .forge_dialog import ForgeDialog
+
+        self.forge = ForgeDialog(self, fields, editor)
+        self.forge.open()
 
     def open_editor(self, mid, ref=None, fields=None):
         if self.busy:

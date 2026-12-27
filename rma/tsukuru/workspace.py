@@ -603,9 +603,17 @@ class Workspace:
             await self.load(root=self.root)
         elif op == "manual":
             method = b["method"]
-            check(method in ("draft_event", "revise_dialogue"), "不支持此操作。")
+            check(
+                method in ("draft_event", "revise_dialogue", "import_sprite"),
+                "不支持此操作。",
+            )
             entry = dict(taskId=uid(), name=method, args=b["args"])
-            await self.record(operation="manual", log=[*self.log, entry])
+            log = self.log[:]
+            if method == "draft_event" and b.get("sprite"):
+                log.append(
+                    dict(taskId=entry["taskId"], name="import_sprite", args=b["sprite"])
+                )
+            await self.record(operation="manual", log=[*log, entry])
         elif op == "retarget":
             keys = ("mapId", "eventId", "page", "line", "toMap", "toX", "toY")
             check(all(k in b for k in keys), "请选择传送指令和目标位置。")

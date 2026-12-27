@@ -9,7 +9,15 @@ from copy import deepcopy
 
 from .catalog import LIVE, editing, registry, tool, validate
 from .journal import proof
-from .orchestration import observe, restricted, select_names, shortlist, write_todos
+from .orchestration import (
+    FORGE,
+    FORGE_TOOLS,
+    observe,
+    restricted,
+    select_names,
+    shortlist,
+    write_todos,
+)
 from .understand import understand
 from .providers import configure, encode
 from .review import assess, receipt
@@ -81,6 +89,12 @@ class Turn:
             )
             check(not prior["effect"], "中断时正在执行外部操作，需核实后重新开始。")
             self.j = prior
+            if "forgeEnabled" in prior:
+                self.set_forge(prior["forgeEnabled"])
+            else:
+                self.configure_forge(
+                    prior.get("understanding", {}), prior.get("assignment")
+                )
             for a in prior["log"][self.base :]:
                 self.p.stage(a["name"], a["args"])
             for r in prior["evidence"]:
@@ -123,6 +137,7 @@ class Turn:
         understanding = understand(
             self.p, query, self.book.data["aliases"], history, body.get("selection")
         )
+        self.configure_forge(understanding, stage)
         visible_names = [
             k for k in self.defs if not (understanding["readOnly"] and restricted(k))
         ]
@@ -167,6 +182,7 @@ class Turn:
             messages=messages,
             assignment=stage,
             understanding=understanding,
+            forgeEnabled="draft_forge_character" in self.defs,
             readOnly=understanding["readOnly"],
             todos=[],
             log=deepcopy(log),
@@ -185,6 +201,19 @@ class Turn:
             selected=[],
         )
         self.save()
+
+    def configure_forge(self, understanding, stage):
+        self.set_forge(
+            "forge" in understanding.get("intents", [])
+            or bool(set((stage or {}).get("requires", [])).intersection(FORGE_TOOLS))
+        )
+
+    def set_forge(self, enabled):
+        if enabled:
+            self.defs = registry(self.p, True, self.live)
+        else:
+            for name in FORGE_TOOLS:
+                self.defs.pop(name, None)
 
     def save(self):
         self.j["rev"] = self.p.rev
@@ -219,6 +248,14 @@ class Turn:
             refinement = understand(
                 self.p, "\n".join(j["steering"]), self.book.data["aliases"]
             )
+            from .understand import QUOTES
+
+            if FORGE.search(QUOTES.sub(" ", "\n".join(j["steering"]))):
+                enabled = "forge" in refinement["intents"]
+                self.set_forge(enabled)
+                j["forgeEnabled"] = enabled
+                if not enabled:
+                    j["selected"] = [k for k in j["selected"] if k not in FORGE_TOOLS]
             j["readOnly"] = j.get("readOnly", False) or refinement["readOnly"]
             j["recentCalls"] = []
             j["loopWarnings"] = 0
@@ -481,7 +518,12 @@ class Turn:
             if name == "draft_plugin":
                 check(self.b.get("allowPlugin"), "插件需要单独授权。")
             result = tool(p, name, a)
-            j["log"].append(dict(taskId=j["id"], name=name, args=a))
+            entry = dict(taskId=j["id"], name=name, args=a)
+            if name == "draft_forge_character":
+                entry.update(
+                    args=dict(a, width=result["frame"][0], height=result["frame"][1])
+                )
+            j["log"].append(entry)
             return result
         return await asyncio.to_thread(tool, p, name, a)
 

@@ -8,10 +8,10 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>RPG Maker 游戏设计与制作助手</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.1/Tsukuru-0.11.1-windows-x64.exe">下载 Windows x64 版</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.1">v0.11.1 Preview</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.3/Tsukuru-0.11.3-windows-x64.exe">下载 Windows x64 版</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.3">v0.11.3 Preview</a> &nbsp;·&nbsp;
   <a href="CHANGELOG.zh-CN.md">更新日志</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.1/Tsukuru-0.11.1-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.3/Tsukuru-0.11.3-windows-x64.exe.sha256">SHA-256</a>
 </p>
 
 从一条支线开始。让 Tsukuru 检查玩家能否走到任务点，推演事件分支，再把修改整理成可逐项核对的草稿。
@@ -40,6 +40,8 @@
 > 检查售票员会不会重复扣款。分别推演购票、取消和再次交谈，先列出涉及的事件页，暂时保留原样。
 
 在「制作计划」中安排阶段与验收条件，在「项目知识库」中保存约定、同义词和设定版本。点工程名进入「草稿与备份」，查看差异，保存副本或写入工程。
+
+MV、MZ 可按需打开[制作 → 行走图工坊](docs/guide.zh-CN.md#可选的行走图工坊)，预览四向动作或导入 Agent Sprite Forge 帧包。原角色图工具仍可直接使用。
 
 ## 工程版本
 

@@ -1547,13 +1547,102 @@ def launch(project="", demo=False, qa=None):
                         w.action("undo")
                     if n == 21:
                         check(not ws.log, "Undo dialogue")
+                        w.goto(1)
+                        w.prompt.setPlainText(
+                            "行走图工坊，做一位蓝发黄围巾的信使，48×48"
+                        )
+                        w.submit_prompt()
+                    if n == 22:
+                        check(w.links[-1][0]["op"] == "forge", "Opt-in shortcut")
+                        w.follow_link(QUrl("action:" + str(len(w.links) - 1)))
+                    if n == 23:
+                        fg = w.forge
+                        check(fg.isVisible() and fg.save.isEnabled(), fg.status.text())
+                        fg.name.setText("Courier")
+                        fg.turn(2)
+                        fg.board.timer.stop()
+                        check(
+                            fg.sheet.size == (144, 192) and not fg.info["warnings"],
+                            "Sheet geometry",
+                        )
+                        check(fg.grab().save(str(path / "forge-zh.png")), "Screen")
+                        fg.placement.click()
+                    if n == 24:
+                        check(w.editor.sprite.currentData() == "$Courier", "NPC sprite")
+                        w.editor.text.setPlainText("你的信到了。")
+                        w.editor.save.click()
+                    if n == 25:
+                        check(
+                            len(ws.log) == 2 and "$Courier" in e.project.sheets,
+                            "Sprite draft",
+                        )
+                        check(
+                            e.project.map(1)["events"][-1]["pages"][0]["image"][
+                                "characterName"
+                            ]
+                            == "$Courier",
+                            "Sprite reference",
+                        )
+                        w.action("undo")
+                    if n == 26:
+                        check(
+                            not ws.log and "$Courier" not in e.project.sheets,
+                            "One-step undo",
+                        )
+                        w.goto(1)
+                        w.locale.setCurrentIndex(1)
+                        w.change_locale()
+                        w.open_forge()
+                    if n == 27:
+                        fg = w.forge
+                        fg.preset("ranger")
+                        fg.turn(1)
+                        check(fg.grab().save(str(path / "forge-en.png")), "Screen")
+                        fg.save.click()
+                    if n == 28:
+                        check(
+                            len(ws.log) == 1 and "$Walker" in e.project.sheets,
+                            "Standalone sprite",
+                        )
+                        w.action("undo")
+                    if n == 29:
+                        check(not ws.log and not e.project.assets, "Asset isolation")
+                        w.goto(1)
+                        w.open_editor(
+                            2, fields=dict(name="Rin", x=8, y=8, text="Hello")
+                        )
+                        check(
+                            not w.editor.art and not w.editor.sprite.currentData(),
+                            "No implicit sprite",
+                        )
+                        w.editor.workshop.click()
+                    if n == 30:
+                        w.forge.reject()
+                        check(not w.editor.art and not ws.log, "Cancel workshop")
+                        w.editor.workshop.click()
+                    if n == 31:
+                        fg = w.forge
+                        fg.preset("mage")
+                        fg.play()
+                        check(not fg.board.timer.isActive(), "Pause preview")
+                        from .sprite_forge import png
+
+                        f = Path(sandbox.name) / "mage.png"
+                        f.write_bytes(png(fg.sheet))
+                        expected = fg.sheet.tobytes()
+                        fg.open_file(f)
+                        check(fg.sheet.tobytes() == expected, "Re-import PNG")
+                        fg.save.click()
+                        check(w.editor.sprite.currentData() == "$mage", "Use sprite")
+                        w.editor.reject()
+                        check(not ws.log and not e.project.assets, "Cancel NPC")
                         (path / "check.json").write_text(
                             dump(
                                 dict(
                                     version=__version__,
                                     ok=True,
                                     engine="Python",
-                                    checks=27,
+                                    checks=42,
                                 )
                             ),
                             "utf8",
