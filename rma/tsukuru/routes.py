@@ -50,7 +50,7 @@ class Grid:
         check(self.inside(xy), "坐标越界。")
         return [
             self.m["data"][self.index(xy) + z * self.size]
-            for z in range(3 if self.m["version"] in ("XP", "VXAce") else 4)
+            for z in range(3 if self.m["version"] in ("XP", "VX", "VXAce") else 4)
         ]
 
     def counter(self, xy):
@@ -313,8 +313,40 @@ def inspect(p, name, a):
                 alt["points"] == r["points"] for r in routes
             ):
                 routes.append(alt)
+        # A geometrical path is conditional on the selected pages. Keep the
+        # result separate from an actual event trigger or a verified return.
+        route_maps = {mid, origin[0]}
+        for path in routes:
+            route_maps.update(step[0] for step in path["points"])
+        conditions = []
+        for map_id in sorted(route_maps):
+            for obj in filter(None, p.map(map_id)["events"]):
+                if any(
+                    any(
+                        v
+                        for k, v in page.get("conditions", {}).items()
+                        if k.endswith("Valid")
+                    )
+                    or any(c.get("code") in (111, 355, 356, 357) for c in page["list"])
+                    for page in obj["pages"]
+                ):
+                    conditions.append(
+                        dict(mapId=map_id, eventId=obj["id"], x=obj["x"], y=obj["y"])
+                    )
+                    if len(conditions) >= 12:
+                        break
+            if len(conditions) >= 12:
+                break
         return dict(
-            complete=bool(routes), routes=routes, detours=tested, scope="static"
+            complete=bool(routes),
+            routes=routes,
+            detours=tested,
+            scope="static",
+            target=dict(mapId=mid, eventId=e["id"], x=e["x"], y=e["y"]),
+            stop=""
+            if routes
+            else f"M{mid} ({e['x']}, {e['y']}) · {first.get('stop') or '未找到可达站位'}",
+            conditionalEvents=conditions,
         )
     return layout(g)
 

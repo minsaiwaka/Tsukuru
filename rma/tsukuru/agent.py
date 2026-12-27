@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import re
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -164,6 +165,10 @@ class Agent:
         self.events = []
         self.subscribers = set()
         self.canceled = False
+        self.request_limit = max(1, min(int(body.get("requestLimit", 36)), 36))
+        self.requests = 0
+        self.max_seconds = max(1, min(3600, int(body.get("timeLimit", 900))))
+        self.deadline = time.monotonic() + self.max_seconds
         self.network = None
         self.runner = None
 
@@ -196,7 +201,17 @@ class Agent:
 
     async def request(self, http, api, wire):
         for attempt in range(3):
-            await self.call("notify", type="requesting", model=api["model"])
+            if self.requests >= self.request_limit or time.monotonic() >= self.deadline:
+                raise Unavailable("已达到本次请求或时间上限，可从检查点继续。")
+            self.requests += 1
+            await self.call(
+                "notify",
+                type="requesting",
+                model=api["model"],
+                used=self.requests,
+                limit=self.request_limit,
+                secondsLeft=int(self.deadline - time.monotonic()),
+            )
             data = {}
             try:
                 async with http.post(
@@ -204,6 +219,9 @@ class Agent:
                     headers=wire["headers"],
                     json=wire["payload"],
                     allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(
+                        total=max(0.1, min(90, self.deadline - time.monotonic()))
+                    ),
                 ) as response:
                     status = response.status
                     await self.call(
@@ -249,12 +267,27 @@ class Agent:
                             data = await self.call("normalize", raw=data)
                         return validate_response(data, api["plain"])
             except (aiohttp.ClientError, TimeoutError) as e:
-                raise Unavailable("连接模型失败，请核对接口地址及网络。") from e
+                # Retrying an established stream can duplicate output. Retry
+                # connection establishment only, within the original budget.
+                if (
+                    not isinstance(e, aiohttp.ClientConnectorError)
+                    or isinstance(e, aiohttp.ClientSSLError)
+                    or attempt >= 2
+                    or self.canceled
+                    or self.requests >= self.request_limit
+                ):
+                    raise Unavailable("连接模型失败，请核对接口地址及网络。") from e
+                delay = 0.4 * (2**attempt)
+                await self.call(
+                    "notify",
+                    type="status",
+                    label=f"未连接到模型，{delay:g} 秒后重试 {attempt + 1}/2",
+                )
             finally:
                 await self.call(
                     "usage", usage=data.get("usage"), model=data.get("model")
                 )
-            await asyncio.sleep(delay)
+            await asyncio.sleep(max(0, min(delay, self.deadline - time.monotonic())))
 
     async def run(self, stamp):
         api = await self.call("launch")

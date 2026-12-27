@@ -85,13 +85,24 @@ def resolve_schema():
         "",
         {
             "source": dict(type="string", minLength=1, maxLength=600),
-            "intent": dict(type="string", enum=list(EVIDENCE)),
+            "intent": dict(
+                type="string",
+                enum=[
+                    *EVIDENCE,
+                    "switch",
+                    "variable",
+                    "enemy",
+                    "battle",
+                    "audit",
+                    "tile",
+                ],
+            ),
         },
         ["source", "intent"],
     )
     return definition(
         "resolve_task",
-        "按问题拆分只读步骤，一问一项。同一对象问多个问题时也逐项列出。source 逐字摘取只含该目标的用户原文。intent 按所需证据选择：route 行走距离或可达性，dialogue 说的话，transfer 场所移动的去向，revisit 再次交互或能否重复获得，inspect 仅用于其他一般属性。自动核对工程并执行。",
+        "按问题拆分只读步骤，一问一项。同一对象问多个问题时也逐项列出。source 逐字摘取只含该目标的用户原文。intent 按所需证据选择：route 行走距离或可达性，dialogue 说的话，transfer 场所移动的去向，revisit 再次交互或能否重复获得，inspect 用于一般属性，switch/variable 查引用，enemy 查数值，tile 查格子，battle 查模拟，audit 检查工程。自动核对工程并执行。",
         dict(
             parts=dict(type="array", items=part["parameters"], minItems=1, maxItems=12)
         ),
@@ -112,6 +123,33 @@ def resolve_parts(p, j, parts, aliases):
         )
         intent = item["intent"]
         parsed = understand(p, source, aliases)
+        if intent not in EVIDENCE:
+            from .taskplan import plan
+
+            allowed = {
+                "switch": "references",
+                "variable": "references",
+                "enemy": "database",
+                "battle": "battle_trials",
+                "audit": "audit",
+                "tile": "inspect_cell",
+            }
+            rows, _ = plan(p, parsed, source)
+            rows = [
+                r
+                for r in rows
+                if r["tool"] == allowed[intent]
+                and not restricted(r["tool"])
+                and (
+                    intent not in ("switch", "variable")
+                    or r["args"].get("kind") == intent
+                )
+            ]
+            check(rows, "该步骤的原文缺少可核对的对象或参数。")
+            for r in rows:
+                if r not in work:
+                    work.append(r)
+            continue
         ref = parsed.get("subject")
         check(
             ref and not parsed.get("followUp") and not parsed.get("partial"),
@@ -153,7 +191,11 @@ def schedule(calls, j):
 
 def complete_args(p, j, name, args):
     """Restore omitted fields only from one open, non-conflicting bound row."""
-    if not args or j.get("assignment") or name not in LOOKUPS | EDITORS:
+    if (
+        (not args and name not in LOOKUPS)
+        or j.get("assignment")
+        or name not in LOOKUPS | EDITORS
+    ):
         return args
     if name in EDITORS and (not eligible(j) or not j["goals"]):
         return args
@@ -224,6 +266,36 @@ def eligible(j):
         and all(r.get("goal") or r["tool"] == "revise_dialogue" for r in edits)
         and len({target_key(r) for r in edits}) == len(edits)
     )
+
+
+def retain_independent_reads(j, before, after, edits):
+    """Carry only data known to be unchanged. Movement invalidates the entire
+    route graph and reward traces, including downstream maps."""
+    if before.rev == after.rev or not edits or not set(edits) <= EDITORS:
+        return
+
+    def valid(name, args):
+        if name == "database":
+            table = args.get("table")
+            return table in before.db and before.db[table] == after.db.get(table)
+        if name in {"route_trials", "inspect_cell"}:
+            return edits == {"draft_foe"}
+        if name == "inspect_map" and edits == {"draft_foe"}:
+            return True
+        return False
+
+    for record in j["evidence"]:
+        if (
+            record["revision"] == before.rev
+            and record.get("passed")
+            and not record.get("error")
+            and valid(record["tool"], record["args"])
+        ):
+            record["revision"] = after.rev
+    for obs in j.get("observations", []):
+        row = obs["row"]
+        if obs["revision"] == before.rev and valid(row["tool"], row["args"]):
+            obs["revision"] = after.rev
 
 
 def agenda(p, j):
@@ -325,7 +397,7 @@ async def stage_plan(turn, token):
         raise
 
 
-def recovery(p, j, name, error):
+def recovery(p, j, name, error, args=None):
     """Give typed, bounded routes back to the outstanding work."""
     state = agenda(p, j)
     if state.phase == Phase.CLARIFY:
@@ -340,4 +412,26 @@ def recovery(p, j, name, error):
         action = "resume_missing_only"
     else:
         action = "check_arguments"
-    return dict(action=action, failedTool=name, reason=error[:220], **state.view())
+    signature = sha(dump([name, args or {}, error[:220], p.rev]))
+    attempts = j.setdefault("failedAttempts", {})
+    attempts[signature] = attempts.get(signature, 0) + 1
+    if re.search(
+        "未获授权|未获试玩授权|不允许|只读|权限|需要单独授权|额外操作未获|修改范围超出",
+        error,
+    ):
+        action = "stop_unauthorized"
+    elif re.search(r"未启用|未知或未授权工具|不存在的工具|unknown tool", error, re.I):
+        action = (
+            "list_capabilities"
+            if attempts[signature] == 1
+            else "inspect_alternative_or_stop"
+        )
+    elif attempts[signature] > 1:
+        action = "use_current_plan" if state.token else "inspect_alternative_or_stop"
+    return dict(
+        action=action,
+        failedTool=name,
+        attempt=attempts[signature],
+        reason=error[:220],
+        **state.view(),
+    )

@@ -84,6 +84,10 @@ class Timeline(QWidget):
         ys = self.positions()
         if not ys or y < ys[0] - 8 or y > ys[-1] + 8:
             return -1
+        if y >= ys[-1]:
+            return len(ys) - 1
+        if y <= ys[0]:
+            return 0
         return min(range(len(ys)), key=lambda i: abs(ys[i] - y))
 
     def preview(self, i):
@@ -125,6 +129,8 @@ class Timeline(QWidget):
         positions = {
             Qt.Key_Up: self.current - 1,
             Qt.Key_Down: self.current + 1,
+            Qt.Key_PageUp: max(0, self.current - 10),
+            Qt.Key_PageDown: min(len(self.chat.questions) - 1, self.current + 10),
             Qt.Key_Home: 0,
             Qt.Key_End: len(self.chat.questions) - 1,
         }
@@ -377,6 +383,8 @@ class ChatView(QScrollArea):
         status = "   ".join(
             self.host.translated(m[k]) for k in ("state", "delivery") if m.get(k)
         )
+        if m.get("verification") in ("已检查", "已试玩", "待确认"):
+            status = self.host.translated(m["verification"]) + "  " + status
         steps = m.get("trace", [])
         content = []
         if steps or m.get("todos") or stream:
@@ -390,6 +398,8 @@ class ChatView(QScrollArea):
             progress = label(L("正在处理…", "Working…"), "chatMeta")
             content.append(progress)
             self.live = (activity, body, progress)
+        if m.get("diffRows") and m.get("delivery") not in ("已撤销", "已放弃"):
+            content.append(MessageText("\n".join(m["diffRows"])))
         if entries:
             content.append(self.actions(entries))
         if not stream:
@@ -421,6 +431,8 @@ class ChatView(QScrollArea):
         self.down.setToolTip(L("回到最新消息", "Jump to latest"))
         self.down.setAccessibleName(self.down.toolTip())
         key = (self.host.english, self.host.ws.sid)
+        same_thread = self.session and key[1] == self.session[1]
+        anchor = self.timeline.current if same_thread and not self.pinned else None
         visible = []
         for message in history:
             raw = {
@@ -429,6 +441,8 @@ class ChatView(QScrollArea):
                     "role",
                     "state",
                     "delivery",
+                    "verification",
+                    "diffRows",
                     "content",
                     "local",
                     "actions",
@@ -451,7 +465,7 @@ class ChatView(QScrollArea):
                 if old != new:
                     break
                 keep += 1
-        follow = self.pinned or key != self.session
+        follow = self.pinned or not same_thread
         self.session = key
         self.rendered = self.rendered[:keep] + deepcopy(visible[keep:])
         self.live = None
@@ -481,6 +495,8 @@ class ChatView(QScrollArea):
         if follow:
             self.pinned = True
             QTimer.singleShot(0, self, self.bottom)
+        elif anchor is not None and keep <= anchor:
+            QTimer.singleShot(0, self, lambda: self.jump(anchor))
         else:
             self.scrolled()
 
@@ -505,6 +521,12 @@ class ChatView(QScrollArea):
             activity.render(activity.steps, event["todos"])
         elif kind == "step":
             activity.render([*activity.steps, event], activity.todos)
+        elif kind == "requesting" and event.get("limit"):
+            progress.setText(
+                self.host.L("请求", "Request")
+                + f"  {event['used']}/{event['limit']}   ·   {event['secondsLeft']} s"
+            )
+            progress.show()
         elif kind == "status":
             progress.setText(event.get("label", ""))
             progress.show()

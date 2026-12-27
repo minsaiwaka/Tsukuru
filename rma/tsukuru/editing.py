@@ -74,6 +74,10 @@ def place(p, a, pages):
         not any(e and (e["x"], e["y"]) == (x, y) for e in m["events"]), "此格已有事件。"
     )
     eid = len(m["events"])
+    check(
+        not any(e and e.get("id") == eid for e in m["events"]),
+        f"M{mid} E{eid} 编号冲突。",
+    )
     check(1 <= eid <= 999, "事件数量或索引异常。")
     m["events"].append(dict(id=eid, name=a["name"], note="", x=x, y=y, pages=pages))
     return f"M{mid} E{eid} · " + a["name"]
@@ -363,7 +367,14 @@ def edit(p, name, a):
             )
 
         return door(a["a"], a["b"]) + " / " + door(a["b"], a["a"])
-    if name == "draft_quest" and (a.get("milestones") or a.get("outcomes")):
+    if name in ("draft_quest", "draft_battle_quest"):
+        from .review import references
+
+        refs = references(p, dict(kind="variable", id=a["variableId"]))
+        check(not refs["count"], "支线进度变量已被占用 " + str(refs["rows"][:3]))
+    if name == "draft_quest" and (
+        a.get("milestones") or a.get("outcomes") or a.get("rules")
+    ):
         from .questflow import compile_quest
 
         return compile_quest(p, a)
@@ -673,7 +684,8 @@ def asset(p, name, a):
         raise ValueError("此类型无法写入。")
     check(filename or name == "draft_hud", "请输入文件名。")
     check(
-        rel not in p.assets and (p.demo or not child(p.root, rel).exists()),
+        rel.casefold() not in {name.casefold() for name in p.assets}
+        and (p.demo or not child(p.root, rel).exists()),
         "目标文件已存在。",
     )
     p.assets[rel] = data

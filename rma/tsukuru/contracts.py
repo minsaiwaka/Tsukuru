@@ -56,11 +56,11 @@ STAT = re.compile(
     re.I,
 )
 VALUE = re.compile(
-    r"(?:增至|升到|调成|调至|定为|变为|变成|改作|改到|加到|降到|降至|减至|设置成|调整成|增加到|提升至|降低至|调整为|设置为|设定为|提高到|减少到|改为|改成|设为|换成|调到|调高到|调低到|调整到|提高至|降低到|提升到|设成|改至|设到|改|=|\bto\b)\s*(\d{1,8})(?!\d|\.\d|\s*%)",
+    r"(?:至少为|最多为|至多为|不低于|不高于|增至|升到|调为|调成|调至|定为|变为|变成|改作|改到|加到|降到|降至|减至|设置成|调整成|增加到|提升至|降低至|调整为|设置为|设定为|提高到|减少到|改为|改成|设为|换成|调到|调高到|调低到|调整到|提高至|降低到|提升到|设成|改至|设到|改|=|\bto\b)\s*(\d{1,8})(?!\d|\.\d|\s*%)",
     re.I,
 )
 CHANGE = re.compile(
-    r"改|变为|变成|定为|调成|调到|调至|增至|升到|加到|降到|降至|减至|加上?|减去?|[+-]\s*\d|调整|调高|降低|调低|提高|增加|减少|提升|设置|设为|设成|设到|设定|换成|=|\b(?:add|subtract|set|change|raise|reduce|increase|decrease|update)\b",
+    r"至少为|最多为|至多为|不低于|不高于|改|变为|变成|定为|调为|上调|下调|调成|调到|调至|增至|升到|加到|降到|降至|减至|加上?|减去?|[+-]\s*\d|调整|调高|降低|调低|提高|增加|减少|提升|设置|设为|设成|设到|设定|换成|=|\b(?:add|subtract|set|change|raise|reduce|increase|decrease|update)\b",
     re.I,
 )
 QUESTION = re.compile(
@@ -86,6 +86,20 @@ RELATIVE = re.compile(
 
 
 def stat_value(part, current, direction):
+    part = (
+        part.replace("减掉", "减去")
+        .replace("扣除", "减去")
+        .replace("加上去", "加上")
+        .replace("上调", "调高")
+        .replace("下调", "调低")
+    )
+    require(
+        not re.search(
+            r"\d\s*(?:倍|成|级|档|格|个百分点|[x×]|times?\b)|(?:点|%)\s*(?:还是|或)\s*(?:百分比|%|点)",
+            part,
+        ),
+        "请确认这项属性要改到的具体数值，或增减多少点、百分之几。",
+    )
     old = re.search(r"(?:从|由|\bfrom\b)\s*(\d+)", part)
     if old:
         require(int(old[1]) == current, "指定的原值与工程不一致，请核对。")
@@ -94,11 +108,42 @@ def stat_value(part, current, direction):
         if re.fullmatch(r"\d{1,8}点?", latest):
             latest = "=" + latest
         part = latest
+    # Percentages describe a relative change. A % after an absolute
+    # assignment is ambiguous, and cannot silently become a point value.
+    pct = re.search(
+        r"(增加|加|提高|提升|调高|减少|减|降低|调低|[+-]|\bby\b)\s*(\d{1,3})(?:\.(\d{1,2}))?\s*%",
+        part,
+    )
+    if pct:
+        require(
+            len(re.findall(r"\d+(?:\.\d+)?\s*%", part)) == 1
+            and not VALUE.search(part)
+            and not RELATIVE.search(part),
+            "请确认百分比和目标值。",
+        )
+        op, digits, tenths = pct.groups()
+        sign = (
+            direction
+            if op == "by"
+            else -1
+            if op in ("减少", "减", "降低", "调低", "-")
+            else 1
+        )
+        require(sign, "请明确百分比方向。")
+        points = int(digits) * 100 + int((tenths or "").ljust(2, "0"))
+        return (current * (10000 + sign * points) + 5000) // 10000
+    if re.fullmatch(r"\s*(加|减)\s*\d{1,8}\s*[。,.，]?\s*", part):
+        part = part.strip("。,.， ") + "点"
     exact = VALUE.findall(part)
     deltas = list(RELATIVE.finditer(part))
     require(len(exact) + len(deltas) == 1, "请指定每项属性的目标值或增减点数。")
     if exact:
-        return int(exact[0])
+        value = int(exact[0])
+        if re.search("至少为|不低于", part):
+            return max(current, value)
+        if re.search("最多为|至多为|不高于", part):
+            return min(current, value)
+        return value
     op, digits, unit = deltas[0].groups()
     if op == "by":
         require(direction, "请明确增减方向。")
@@ -146,7 +191,9 @@ def enemy_contract(p, q):
         index = PARAMS[m[1].lower()]
         part = q[m.end() : stats[i + 1].start() if i + 1 < len(stats) else None]
         require(index not in fields, "同一属性出现多次，请确认目标值。")
-        if re.match(r"\s*(?:保持原样|不变|不动|维持原值|保持不变)", part):
+        if re.match(
+            r"\s*(?:(?:仍|继续)?(?:保留|保持原样|不变|不动|维持原值|保持不变))", part
+        ):
             fields.append(index)
             continue
         prefix = q[stats[i - 1].end() if i else 0 : m.start()]

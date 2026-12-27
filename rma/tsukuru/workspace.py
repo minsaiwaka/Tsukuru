@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import os
 import time
 from hashlib import sha256
@@ -142,19 +143,30 @@ class Workspace:
                 )
         else:
             proj = await self.call("open", root=project_path(root))
-        if self.root != proj["root"] or log:
-            self.grant = None
+        self.grant = None
         self.project = proj
         self.stamp = proj["stamp"]
         self.sid = sid or uid()
-        self.notice = notice
+        if not notice and self.info["version"] in ("XP", "VX"):
+            notice = (
+                "VX 只读"
+                if self.info["version"] == "VX"
+                else "XP 仅支持草稿与副本，原件写入已关闭。"
+            )
+        self.notice = (
+            ("已恢复中断前的工程 · " + proj["recovered"])
+            if proj.get("recovered")
+            else notice
+        )
         self.messages = messages
         self.log = log
         self.probe = None
+        self.move_source = None
         self.conflict = False
         self.note_key = "notes-" + sha256((self.root or "demo").encode()).hexdigest()
         self.note = await self.read(self.note_key, {"text": "", "revision": ""})
         if self.root:
+            self.move_source = await self.call("move_candidate")
             recent = self.meta["native"]["favorites"]
             paths = [self.root] + [
                 v for v in recent if os.path.normcase(v) != os.path.normcase(self.root)
@@ -267,9 +279,21 @@ class Workspace:
         )
         check(isinstance(b.get("task"), str) and b["task"], "缺少任务标识。")
         check(b.get("grant") == self.grant, "当前权限已改变，请刷新。")
+        check(
+            not any(m.get("taskId") == b["task"] for m in self.messages),
+            "该任务已处理，请查看会话记录。",
+        )
         auto = bool(
             self.grant
+            and not b.get("readOnly")
             and not b.get("resume")
+            and self.info["version"] not in ("XP", "VX")
+            and not b.get("draftOnly")
+            and not re.search(
+                r"(?:只|仅|先|保留|生成|做成|给我)(?:要|做|生成|保留)?草稿|别写入|不落盘|不保存|不要应用|draft only|do not (?:save|apply)",
+                b["text"],
+                re.I,
+            )
             and (not self.info["pending"] or not self.root)
         )
         if not any(t["sid"] == self.sid for t in self.threads):
@@ -327,7 +351,7 @@ class Workspace:
             log=outcome["log"],
         )
         last = self.messages[-1]
-        if auto and last.get("changes"):
+        if auto and self.grant and last.get("changes"):
             if outcome["steered"]:
                 last["timeline"].append(
                     {
@@ -405,8 +429,13 @@ class Workspace:
 
     def delivered(self, status):
         for m in self.messages:
-            if m.get("owner") == self.sid and m.get("delivery") == "草稿":
+            if (
+                m.get("owner", self.sid) == self.sid
+                and m.get("delivery") == "草稿"
+                and any(entry.get("taskId") == m.get("taskId") for entry in self.log)
+            ):
                 m["delivery"] = status
+                m["verification"] = status
 
     async def handle(self, op, b):
         if op == "state":
@@ -435,6 +464,9 @@ class Workspace:
         check(b.get("sid") == self.sid, "另一个窗口切换了会话，请刷新。")
         if op == "follow" and not self.agent:
             return {"type": "done", "state": await self.snapshot()}
+        if op == "access" and b.get("mode") == "standard" and self.agent:
+            self.grant = None
+            return {"ok": True}
         if op in ("stop", "steer", "pause", "follow"):
             check(self.agent and b.get("task") == self.agent.task, "该任务已结束。")
             if op == "follow":
@@ -510,8 +542,31 @@ class Workspace:
             "editorPlay",
             "play",
             "deliveries",
+            "backup_list",
         ):
             return await self.call(op)
+        if op in ("preview_backup", "restore_backup"):
+            check(
+                self.sid not in self.paused and not self.log,
+                "请先处理未完成的任务和草稿。",
+            )
+            await self.fresh(b)
+            if op == "preview_backup":
+                return await self.call("restore_backup", folder=b.get("folder"))
+            check(
+                b.get("token") and b.get("intent") == "restore-reviewed-backup",
+                "请先预览恢复差异。",
+            )
+            folder = await self.call(
+                "restore_backup",
+                folder=b.get("folder"),
+                approve=b["token"],
+                confirm=b.get("confirm"),
+            )
+            self.grant = None
+            await self.load(root=self.root)
+            self.notice = "已恢复。恢复前的备份 " + folder
+            return await self.snapshot()
         if op == "release":
             return await self.call(op, folder=b.get("folder"))
         if op == "cell":
@@ -570,6 +625,31 @@ class Workspace:
             )
             self.note = {"text": b["text"].strip(), "revision": uid()}
             await self.save(self.note_key, self.note)
+        elif op == "resolve_move":
+            check(
+                self.move_source
+                and b.get("source") == self.move_source
+                and b.get("root") == self.root
+                and type(b.get("confirm")) is bool,
+                "请重新确认工程位置。",
+            )
+            await self.fresh(b)
+            await self.call(
+                "resolve_move", source=self.move_source, confirm=b["confirm"]
+            )
+            self.move_source = None
+        elif op == "paused_report":
+            from .safety import paused_report
+
+            job = await self.read("run-" + self.sid)
+            check(
+                self.sid in self.paused
+                and isinstance(job, dict)
+                and job.get("sid") == self.sid
+                and job.get("id") == self.paused[self.sid]["id"] == b.get("id"),
+                "任务已结束。",
+            )
+            return paused_report(job)
         elif op == "abandon":
             check(
                 self.sid in self.paused and self.paused[self.sid]["id"] == b.get("id"),
@@ -617,6 +697,8 @@ class Workspace:
                 role="assistant",
                 taskId=task,
                 local=True,
+                owner=self.sid,
+                verification="草稿",
                 delivery="草稿",
                 content=f"已更新 {len(edits)} 处对白。"
                 if self.language != "en"
@@ -655,7 +737,7 @@ class Workspace:
             self.project = await self.call("reload", log=prior)
             for m in self.messages:
                 if m.get("taskId") == task:
-                    m["delivery"] = "已撤销"
+                    m["delivery"] = m["verification"] = "已撤销"
             count -= len(self.info["pending"])
             self.messages.append(
                 {"role": "assistant", "content": f"已撤销上一批 {count} 项草稿。"}
@@ -681,9 +763,9 @@ class Workspace:
                     "open", root=self.root, focus=self.project["focus"]
                 )
                 self.stamp = self.project["stamp"]
+                self.delivered("已写入")
                 self.log = []
                 self.notice = ""
-                self.delivered("已写入")
                 content = (
                     "改动已写入工程。备份在 before 目录。请在编辑器中重新打开工程。"
                 )

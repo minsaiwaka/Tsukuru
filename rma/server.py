@@ -12,10 +12,16 @@ from tsukuru.store import dump
 from tsukuru.tools import local, project_path
 
 
-async def mcp(engine, forge=False):
+async def mcp(engine, forge=False, readonly=False):
     from tsukuru.orchestration import FORGE_TOOLS
 
-    excluded = () if forge else FORGE_TOOLS
+    from tsukuru.orchestration import restricted
+
+    excluded = set() if forge else set(FORGE_TOOLS)
+    if readonly:
+        excluded.update(
+            t["name"] for t in await engine.call("tools") if restricted(t["name"])
+        )
 
     async def handle(method, params):
         if method == "initialize":
@@ -44,7 +50,9 @@ async def mcp(engine, forge=False):
                 name = params["name"]
                 if name in excluded:
                     raise ValueError(
-                        "Sprite Forge is disabled. Start MCP with --sprite-forge."
+                        "Read-only session."
+                        if readonly
+                        else "Sprite Forge is disabled. Start MCP with --sprite-forge."
                     )
                 args = params.get("arguments") or {}
                 data = await engine.call("invoke", name=name, args=args)
@@ -154,7 +162,12 @@ def main():
         action="store_true",
         help="Enable optional Sprite Forge tools for MCP",
     )
+    parser.add_argument(
+        "--read-only", action="store_true", help="Limit MCP to project inspection"
+    )
     opts = parser.parse_args()
+    if opts.read_only and not opts.mcp:
+        parser.error("--read-only requires --mcp")
     if opts.sprite_forge and not opts.mcp:
         parser.error("--sprite-forge requires --mcp.")
     if opts.project and opts.demo:
@@ -190,7 +203,7 @@ async def execute(opts, standalone):
             return await serve(engine, opts)
         info = await engine.call("open", root=project_path(opts.project))
         if opts.mcp:
-            return await mcp(engine, opts.sprite_forge)
+            return await mcp(engine, opts.sprite_forge, opts.read_only)
         if opts.ask is not None:
             print(
                 json.dumps(

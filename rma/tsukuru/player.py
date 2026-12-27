@@ -19,6 +19,7 @@ PROFILES = {
     "MV": ("RPG Maker MV", "RPGMV.exe"),
     "XP": ("RPGXP", "RPGXP.exe"),
     "VXAce": ("RPGVXAce", "RPGVXAce.exe"),
+    "VX": ("RPGVX", "RPGVX.exe"),
     "MZ": ("RPG Maker MZ", "RPGMZ.exe"),
 }
 
@@ -296,6 +297,30 @@ class Player:
             )
         )
 
+    async def capture_walk(self, p, direction):
+        check(
+            direction in (2, 4, 6, 8) and not p.demo and p.version == "MV",
+            "请选择 MV 工程和方向。",
+        )
+        try:
+            await self.start(p)
+            start = await self.command(action="new_game")
+            check(start["status"] == "finished", "无法进入地图。")
+            row = await self.command(action="capture_walk", direction=direction)
+            data = row.get("probe") or {}
+            frames = data.get("frames", [])
+            check(
+                row["status"] == "finished" and len(frames) == 24,
+                row.get("note") or "未采集到完整帧序列。",
+            )
+            for i, f in enumerate(frames):
+                path = child(self.tmp.name, f"walk-{i}.png")
+                check(path.stat().st_size < 500000, "采集帧大小异常。")
+                f["image"] = path.read_bytes()
+            return data
+        finally:
+            await self.close()
+
     async def quest(self, p, steps):
         await self.start(p)
         s = await self.command(action="new_game")
@@ -424,6 +449,7 @@ class Player:
                 ).pid
             )
         if name == "rgss_playtest":
+            check(p.version in ("XP", "VXAce"), "当前引擎不支持副本试玩。")
             from .native import rgss_test
 
             return await asyncio.to_thread(rgss_test, p, a.get("eventId", 0))

@@ -543,6 +543,8 @@ class ForgeDialog(QDialog):
             self.editor.attach(art)
             self.accept()
             return
+        if self.w.restricted_mode():
+            return
         self.save.setEnabled(False)
 
         async def stage():

@@ -29,7 +29,8 @@ DEMO = {
     "基础攻击": "Basic attack",
 }
 MAP = re.compile(
-    r"(?:地图|マップ|맵|\bmap|(?<![a-z])M)\s*#?\s*(\d+)|(\d+)\s*号地图", re.I
+    r"(?:地图(?:编号|号|ID)?|マップ|맵|\bmap|(?<![a-z])M)\s*#?\s*(\d+)|(\d+)\s*号地图",
+    re.I,
 )
 EVENT = re.compile(
     r"(?:事件|イベント|이벤트|\bevent|(?<![a-z])e)\s*#?\s*(\d+)|(\d+)\s*号事件", re.I
@@ -71,6 +72,11 @@ def valid_ref(p, ref):
     ):
         return False
     e = at(p.map(ref["mapId"])["events"], ref.get("eventId"))
+    if ref.get("fingerprint"):
+        from .handoff import event_hash
+
+        if not e or event_hash(e) != ref["fingerprint"]:
+            return False
     return bool(e and e["id"] == ref["eventId"] and e["name"][:100] == ref.get("name"))
 
 
@@ -169,6 +175,28 @@ def _resolve(p, text, aliases=(), history=(), selected=None):
                         matchCount=0,
                     )
                     return result
+                # Resolve by the list actually shown. New, replaced or reordered
+                # candidates must never silently change the meaning of an ordinal.
+                if len(refs) > 1 and len({r.get("name") for r in refs}) == 1:
+                    fresh = [
+                        event_ref(p, mid, e)
+                        for mid in sorted(p.maps)
+                        for e in filter(None, p.map(mid)["events"])
+                        if e.get("name") == refs[0]["name"]
+                    ]
+                    if [(r["mapId"], r["eventId"]) for r in refs] != [
+                        (r["mapId"], r["eventId"]) for r in fresh
+                    ] or not all(valid_ref(p, r) for r in refs):
+                        result.update(
+                            ambiguous=True,
+                            readOnly=True,
+                            mapIds=[],
+                            eventIds=[],
+                            matches=fresh[:12],
+                            matchCount=len(fresh),
+                            clarification="候选事件已变化，请重新选择地图和事件编号。",
+                        )
+                        return result
                 previous = refs[index]
                 result["ordinal"] = True
     if previous:
@@ -204,6 +232,11 @@ def _resolve(p, text, aliases=(), history=(), selected=None):
         subject = source
         if "transfer" not in groups and POINT.search(destination) and "目标" in source:
             groups.append("transfer")
+    # A destination in a question is not a filter on the source event.
+    if destination is None and "transfer" in groups:
+        parts = re.split(r"带我去|通向|传到|送往|送到|指向", source, maxsplit=1)
+        if len(parts) > 1 and MAP.search(parts[1]):
+            source = parts[0]
     maps = numbers(MAP, source)
     ids = numbers(EVENT, source)
     pairs = []
@@ -332,8 +365,15 @@ def _resolve(p, text, aliases=(), history=(), selected=None):
                 )
             ]
             result["followUp"] = True
+    if len(matches) > 1 and len({r["name"] for r in matches}) == 1 and not pairs:
+        matches.sort(key=lambda r: (r["mapId"], r["eventId"]))
     result["matches"] = matches[:12]
     result["matchCount"] = len(matches)
+    if 1 < len(matches) <= 12:
+        from .handoff import event_hash
+
+        for item in matches:
+            item["fingerprint"] = event_hash(p.event(item["mapId"], item["eventId"]))
     if (
         len(matches) == 1
         and not result.get("partial")
@@ -450,11 +490,38 @@ def qualifiers(text):
             continue
         scope = re.sub(r"^(?:请|务必|也)?(?:把|将)\s*", "", part)
         limitation = LIMITED.fullmatch(scope)
+        # Resolve negative field constraints separately from global prohibitions.
+        from .contracts import STAT, PARAMS
+
+        negative = re.fullmatch(
+            r"(?:请|先)?(?:别|不要|不|无需|禁止)(?:动|改动|修改|改|碰|更改)\s*(.+)",
+            scope,
+        )
+        if negative:
+            target = fold(negative[1])
+            if STAT.fullmatch(target):
+                protected.add("stat:" + str(PARAMS[target]))
+                continue
+            if target in ("技能列表", "技能", "名字", "名称", "事件名", "事件名称"):
+                protected.add("metadata")
+                continue
+            if target in ("敌人", "敌人属性", "敌人数据"):
+                protected.add("enemies")
+                continue
+        if re.fullmatch(
+            r"(?:(?:保持|保留)?(?:原|现有)?(?:事件)?(?:名字|名称|名)(?:别改|不变|不改|保持不变)|(?:保持|保留)(?:原|现有)?(?:事件)?(?:名字|名称|名))",
+            scope,
+        ):
+            protected.add("metadata")
+            continue
+        if re.fullmatch(
+            r"(?:仍|继续|请)?(?:保持|保留)(?:现在的|当前的|原有的)?传送(?:不变)?", scope
+        ):
+            protected.add("preserveLanding")
+            continue
         # A list of stat names can qualify the same preservation clause.
         # Carry the slot IDs to planning, so an explicit conflict fails closed.
         if not limitation and ENEMY.search(masked):
-            from .contracts import STAT, PARAMS
-
             items = re.split(r"\s*(?:和|及|与|、|以及)\s*", scope)
             if (
                 len(items) > 1
@@ -480,8 +547,115 @@ def qualifiers(text):
     )
 
 
+# Remove only complete, content-free introductory clauses. Keep any
+# qualifier that mentions an operation, scope, condition or prohibition.
+# Split at full boundaries, then consume only neutral grammatical tokens.
+# Never discard a partial clause, a quoted statement, a negation or a number.
+INTRO = re.compile(
+    r"(?:麻烦|拜托|劳烦|请|帮我|你|您|按照|按|照|以下|下面|这些|如下|"
+    r"要求|指示|内容|来|帮忙|处理|这一项|这件事|一下|任务|吧|需求|问题|"
+    r"(?:我)?有(?:一)?(?:件事|个(?:需求|请求|问题|任务))|"
+    r"(?:本|这)(?:轮|次|回合|回|一轮|一次)|在(?:当前|这个|本|该)(?:工程|项目)(?:里|中|内))"
+)
+
+
+def without_preface(text):
+    for _ in range(3):
+        sep = re.search(r"[。；：:,，]", text[:72])
+        if not sep:
+            break
+        phrase = text[: sep.start()].strip()
+        tail = text[sep.end() :].lstrip()
+        if not tail or not phrase:
+            break
+        while phrase:
+            token = INTRO.match(phrase)
+            if not token:
+                return text
+            phrase = phrase[token.end() :].lstrip()
+        text = tail
+    return text
+
+
+NO_ACTION = re.compile(
+    r"(?:怎么(?:样|才能|才可以|才可|去|来)?|如何|怎样)\s*(?:在[^，。？\n]{1,24}?[中里])?\s*(?:把|将|增|删|移|改|替|换|编|建|创|写|做|调|设|生成|修|加|放|导入|撤销|恢复)"
+    r"|\bhow\s+(?:do i|can i|should i|to|would i)\s+"
+    r"|只读|(?:请|暂时|现在|这次|本轮|先)?(?:不要|禁止|不许|不能|不可|无需|不用|暂不|别|不要再|不要实际|不)(?:真的?|实际|直接|继续|自动|马上|擅自|再|任何|进行|做|做出|产生){0,4}(?:执行|操作|创建草稿|生成草稿|落地|变更工程|应用更改|任何修改)"
+    r"|(?:do not|don't|never|without)\s+(?:actually\s+)?(?:execut(?:e|ing)|perform|apply|act on|carry out|run)\b",
+    re.I,
+)
+
+
 def understand(p, text, aliases=(), history=(), selected=None):
+    unquoted = QUOTES.sub(" ", text)
+    prohibited = bool(NO_ACTION.search(unquoted))
+    # A matched prefix must end at a clause boundary.
+    cleaned = without_preface(text) if len(text) <= 6000 else text
+    result = _scoped_request(p, cleaned, aliases, history, selected)
+    if cleaned != text:
+        result["withoutIntro"] = cleaned
+        result.setdefault("positiveText", cleaned)
+    if prohibited:
+        result.update(readOnly=True, prohibitChanges=True)
+    return result
+
+
+def _scoped_request(p, text, aliases=(), history=(), selected=None):
     if len(text) <= 6000 and BOUNDARY.search(text):
+        # The protected event must resolve to a different identity. Never drop
+        # a ban that is global, ambiguous or refers to the same object.
+        if REPLACEMENT.search(text) or POINT.search(fold(QUOTES.sub(" ", text))):
+            fragments = list(clauses(text))
+            negatives = [
+                f
+                for f in fragments
+                if re.fullmatch(
+                    r".{1,40}(?:不用改了?|不要改|保持不变|别碰|别动)|(?:别|不要|无需)(?:动|碰|改|更改|修改|改动).{1,40}",
+                    f,
+                )
+            ]
+            positives = [
+                f
+                for f in fragments
+                if REPLACEMENT.search(f)
+                or (
+                    POINT.search(fold(f))
+                    and source_and_destination(fold(QUOTES.sub(" ", f)))[1] is not None
+                )
+            ]
+            if len(negatives) == len(positives) == 1 and all(
+                f in negatives + positives
+                or re.fullmatch(
+                    r"保持(?:现在的|原有的)?传送|(?:请|给我|帮我)?(?:改好|改一下|做成草稿)",
+                    f,
+                )
+                for f in fragments
+            ):
+                bound = _resolve(p, positives[0], aliases, history, selected)
+                keep = _resolve(p, negatives[0], aliases)
+                if not keep.get("subject"):
+                    label = re.sub("别碰$|别动$", "", negatives[0])
+                    refs = [
+                        event_ref(p, m, e)
+                        for m, d in p.maps.items()
+                        for e in d["events"]
+                        if e and len(label) >= 2 and label in e["name"]
+                    ]
+                    if len(refs) == 1:
+                        keep["subject"] = refs[0]
+                if (
+                    bound.get("subject")
+                    and keep.get("subject")
+                    and not re.search("工程|全部|项目|文件|所有", negatives[0])
+                    and (bound["subject"]["mapId"], bound["subject"]["eventId"])
+                    != (keep["subject"]["mapId"], keep["subject"]["eventId"])
+                ):
+                    bound.update(
+                        dialogueOnly=bool(REPLACEMENT.search(positives[0])),
+                        positiveText=positives[0],
+                        preserveFields=["other"],
+                    )
+                    return bound
         core, protected, guard = qualifiers(text)
         if core and core != text:
             request = _understand(p, core, aliases, history, selected)
@@ -598,6 +772,7 @@ def _understand(p, text, aliases=(), history=(), selected=None):
     if (
         len(base["matches"]) < 2
         and len(list(REPLACEMENT.finditer(text))) < 2
+        and not (REPLACEMENT.search(text) and POINT.search(QUOTES.sub(" ", fold(text))))
         and not base.get("missingTargets")
         and not (base["matches"] and ENEMY.search(QUOTES.sub(" ", text)))
         and not re.search(

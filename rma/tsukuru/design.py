@@ -157,7 +157,7 @@ class PassageMasks:
         self.data = m["data"]
         self.flags = m.get("flags") or []
         self.version = m["version"]
-        self.depth = 3 if self.version in ("XP", "VXAce") else 4
+        self.depth = 3 if self.version in ("XP", "VX", "VXAce") else 4
         self.overrides = overrides
 
     def __getitem__(self, i):
@@ -173,7 +173,7 @@ def layer_review(m, args):
     data = m["data"]
     version = m["version"]
     flags = m.get("flags") or []
-    depth = 3 if version in ("XP", "VXAce") else 4
+    depth = 3 if version in ("XP", "VX", "VXAce") else 4
     require(len(data) >= depth * size, "地图图层数据不完整。")
     layers = [Counter() for _ in range(depth)]
     overrides, occupied = event_tiles(m)

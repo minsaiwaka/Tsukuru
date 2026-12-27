@@ -6,6 +6,7 @@ import re
 import unicodedata
 from copy import deepcopy
 from uuid import uuid4
+from pathlib import Path
 
 from .memory import rank, recall
 from .store import check, dump, now, sha, child
@@ -180,6 +181,49 @@ class Book:
             if re.fullmatch(r"[a-f0-9-]{36}", f.stem):
                 self.index(f.stem, store.get(f.stem), p)
 
+    def moved_from(self, p):
+        """Recognize a relocated folder without treating copies as one project."""
+        if not p.root or not p.files or p.demo:
+            return
+        signature = sha(dump([p.version, sorted(p.files.items())]))
+        index = self.store.get("project-locations", {})
+        old = [
+            path
+            for path, stamp in index.items()
+            if stamp == signature and path != p.root and not Path(path).exists()
+        ]
+        if (
+            p.root not in index
+            and not self.data["revision"]
+            and len(old) == 1
+            and self.store.get("journal-" + sha(old[0]))
+        ):
+            return old[0]
+        if index.get(p.root) != signature:
+            index[p.root] = signature
+            self.store.save("project-locations", dict(list(index.items())[-100:]))
+
+    def resolve_move(self, p, source, confirm):
+        check(
+            source
+            and self.moved_from(p) == source
+            and not p.edits
+            and p.stamp() == p.initial_stamp,
+            "工程或设定已变化，请重新打开工程。",
+        )
+        index = self.store.get("project-locations", {})
+        if confirm:
+            prior = self.store.get("journal-" + sha(source))
+            check(prior and not self.store.get(self.key), "请核对新旧工程的设定。")
+            updated = deepcopy(self.data)
+            # Never transfer a live task, draft log, permission or stale goal.
+            for key in ("notes", "aliases", "lessons", "facts", "pins"):
+                if key in prior:
+                    updated[key] = deepcopy(prior[key])
+            self.commit(updated)
+        index[p.root] = index[source]
+        self.store.save("project-locations", index)
+
     def index(self, sid, row, p):
         self.rows = [e for e in self.rows if e["sid"] != sid]
         if row.get("root", "") != p.root:
@@ -315,10 +359,57 @@ class Book:
             for r in currents[1:]:
                 r.update(status="pending")
             doc["aliases"].append(parts)
+        elif op == "undo_notes":
+            undo = doc.get("noteUndo", [])
+            check(undo, "没有可撤销的笔记变更。")
+            for name, prior in undo.pop().items():
+                if prior is None:
+                    doc["notes"].pop(name, None)
+                else:
+                    doc["notes"][name] = prior
+        elif op in ("delete_note", "link_notes"):
+            name = b["name"]
+            check(name in doc["notes"], "笔记不存在。")
+            target = doc["notes"][name]
+            old = {name: deepcopy(target)}
+            if op == "delete_note":
+                del doc["notes"][name]
+            else:
+                names = b["targets"]
+                check(
+                    isinstance(names, list)
+                    and 0 < len(names) <= 30
+                    and all(
+                        v in doc["notes"]
+                        and v != name
+                        and not any(c in v for c in "[]|\n")
+                        for v in names
+                    ),
+                    "关联笔记无效。",
+                )
+                links = [
+                    "[[" + v + "]]"
+                    for v in dict.fromkeys(names)
+                    if "[[" + v + "]]" not in target["text"]
+                ]
+                check(links, "已有关联。")
+                target.update(
+                    text=target["text"] + "\n" + " ".join(links),
+                    time=now(),
+                    version=target.get("version", 1) + 1,
+                )
+                check(len(target["text"]) <= 100000, "笔记内容过长。")
+            doc["noteUndo"] = [*doc.get("noteUndo", [])[-9:], old]
         elif op == "note":
             name = b["name"].strip()
             check(0 < len(name) <= 160 and len(b["value"]) <= 100000, "笔记内容过长。")
-            doc["notes"][name] = dict(text=b["value"], time=now())
+            prior = doc["notes"].get(name)
+            doc["noteUndo"] = [*doc.get("noteUndo", [])[-9:], {name: prior}]
+            doc["notes"][name] = dict(
+                text=b["value"],
+                time=now(),
+                version=prior.get("version", 1) + 1 if prior else 1,
+            )
         elif op == "feedback":
             text = b["value"].strip()
             check(0 < len(text) <= 1200, "反馈长度无效。")

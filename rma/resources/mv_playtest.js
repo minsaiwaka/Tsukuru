@@ -200,11 +200,39 @@
     return {d:d,exit:m.isPassable(x,y,d),enter:m.isValid(xx,yy)&&m.isPassable(xx,yy,10-d),pass:$gamePlayer.canPass(x,y,d)}
    })};
  }
+ // Only explicit, local desktop requests can start a bounded capture.
+ var recording=null,originalRender=SceneManager.renderScene;
+ SceneManager.renderScene=function(){
+  originalRender.apply(this,arguments);
+  if(!recording||!active||result!=='acting')return;
+  try {
+   var scene=this._scene,hero=$gamePlayer;
+   if(!(scene instanceof Scene_Map)||$gameMap.mapId()!==recording.map||hero.isTransferring())throw Error('scene changed');
+   var bitmap=Bitmap.snap(scene),width=bitmap.width,height=bitmap.height;
+   var crop=document.createElement('canvas');crop.width=256;crop.height=224;
+   var cx=Math.max(0,Math.min(width-256,hero.screenX()-128));
+   var cy=Math.max(0,Math.min(height-224,hero.screenY()-144));
+   crop.getContext('2d').drawImage(bitmap.canvas,-cx,-cy);
+   var index=recording.frames.length;
+   fs.writeFileSync(base+'/walk-'+index+'.png',Buffer.from(crop.toDataURL('image/png').split(',')[1],'base64'));
+   recording.frames.push({frame:Graphics.frameCount,pattern:hero.pattern(),dir:hero.direction(),x:hero.screenX()-cx,y:hero.screenY()-cy,mapX:hero._realX,mapY:hero._realY});
+   if(index===0)hero.moveStraight(recording.direction);
+   if(index===23){probe=recording;recording=null;result='finished'}
+  }catch(e){recording=null;result='invalid';note=String(e).slice(0,180)}
+ };
  function commandTick(s,hero,map){
   if(!command||result!=='acting')return;
   var op=command.action,win=currentWindow(s),msg=s._messageWindow;
   if(Date.now()-begin>25000){result='timed_out';return}
   if(!SceneManager._sceneStarted||SceneManager.isSceneChanging()||pulse){stable=0;return}
+  if(op==='capture_walk'){
+   if(!executed){
+    if(!(s instanceof Scene_Map)||!hero.canMove()||hero.isMoving())return;
+    if([2,4,6,8].indexOf(command.direction)<0)throw Error('invalid direction');
+    recording={map:map.mapId(),direction:command.direction,frames:[]};executed=true;
+   }
+   return;
+  }
   if(!executed){
    if(op==='close'){
     result='finished';setTimeout(function(){window.close()},250);return

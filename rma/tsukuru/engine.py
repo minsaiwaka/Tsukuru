@@ -101,7 +101,11 @@ class Engine:
         notes = self.book.data["notes"]
         if name == "vault_read":
             return dict(name=a["name"], text=notes[a["name"]]["text"][:14000])
-        if self.store.get("embedding", {}).get("endpoint") and notes:
+        if (
+            self.store.get("embedding", {}).get("endpoint")
+            and notes
+            and not (self.turn and self.turn.api.get("local"))
+        ):
             from .embedding import query
 
             return await query(self.store, self.book, a["query"])
@@ -186,6 +190,7 @@ class Engine:
             return await asyncio.to_thread(tool, p, name, a)
         check(not self.standalone, "该命令需要本地账户。")
         if op == "init":
+            await asyncio.to_thread(self.store.checkpoint)
             return dict(
                 accountBase=str(base()),
                 tasks=[],
@@ -193,6 +198,10 @@ class Engine:
                 native=self.player.detect(),
                 providers=ENDPOINTS,
             )
+        if op == "move_candidate":
+            return self.book.moved_from(self.project)
+        if op == "resolve_move":
+            return self.book.resolve_move(self.project, d["source"], d["confirm"])
         if op == "read":
             return self.store.get(d["key"], d.get("fallback"))
         if op == "save":
@@ -335,8 +344,24 @@ class Engine:
             return tool(p, "inspect_cell", d)
         if op == "diff":
             result = []
-            for f, b in p.outputs().items():
+            # The bundled example has no project directory. Compare to the
+            # pristine sample so the preview includes removed lines as well.
+            baseline = Project() if p.demo else None
+            for f, b in sorted(p.outputs().items()):
                 old = p.original(f)
+                if (
+                    baseline is not None
+                    and f.startswith("data/")
+                    and f.endswith(".json")
+                ):
+                    key = f[5:-5]
+                    original = (
+                        baseline.maps.get(int(key[3:]))
+                        if re.fullmatch(r"Map\d+", key)
+                        else baseline.db.get(key)
+                    )
+                    if original is not None:
+                        old = json.dumps(original).encode()
                 if f.endswith((".json", ".md", ".js")):
 
                     def lines(v):
@@ -369,11 +394,24 @@ class Engine:
                 and not any(f.endswith(".js") for f in p.assets)
             ):
                 try:
-                    msg.update(folder=p.save(self.store, True), delivery="已写入")
+                    msg.update(
+                        folder=p.save(self.store, True),
+                        delivery="已写入",
+                        verification="已写入",
+                    )
                     ok = True
                 except (ValueError, OSError) as e:
-                    msg["content"] += "\n" + str(e)
+                    msg.update(delivery="草稿", state="未完成", verification="待确认")
+                    msg["content"] += "\n未写入工程。请检查备份和工程状态。\n" + str(e)
             return dict(ok=ok, message=msg)
+        if op == "backup_list":
+            from .transactions import catalog
+
+            return catalog(self.store, p)
+        if op == "restore_backup":
+            from .transactions import preview
+
+            return preview(self.store, p, **d)
         if op == "deliveries":
             return [
                 f.parent.relative_to(self.store.root).as_posix()

@@ -97,6 +97,10 @@ def ask(
 
     mids = data["mapIds"]
     mid = mids[0] if mids else p.focus
+    if data.get("clarification"):
+        lines.append(data["clarification"])
+        choices(data.get("matches", []))
+        return finish()
     if data.get("unresolvedStep"):
         lines.append(tr("请确认这一步的目标事件。", "Specify the event for this step."))
         lines.append(data["unresolvedStep"])
@@ -291,6 +295,13 @@ def ask(
         if "route" in kinds and detail["activePage"]:
             trials = inspect(p, "route_trials", args)
             paths = trials["routes"]
+            if trials.get("conditionalEvents"):
+                lines.append(
+                    tr(
+                        "静态路线取决于当前事件页，条件变化后需重新核对。",
+                        "Static path for the current pages. Recheck if conditions change.",
+                    )
+                )
             if paths:
                 first = paths[0]
                 moves = []
@@ -309,13 +320,22 @@ def ask(
                         f"Shortest route from spawn: {n} steps to ({x}, {y}).",
                     )
                 )
+                if facing := {
+                    2: ("下", "down"),
+                    4: ("左", "left"),
+                    6: ("右", "right"),
+                    8: ("上", "up"),
+                }.get(first["at"].get("d")):
+                    lines.append(
+                        tr("面朝" + facing[0] + "。", "Face " + facing[1] + ".")
+                    )
                 if moves:
                     lines.append("   ".join(moves[:32]))
             else:
                 lines.append(
                     tr(
-                        "从出生点没有找到可达站位。",
-                        "No path from spawn to an interaction tile.",
+                        f"M{mid} ({e['x']}, {e['y']}) · 从出生点没有找到可达站位。",
+                        f"M{mid} ({e['x']}, {e['y']}) · No path from spawn to an interaction tile.",
                     )
                 )
         if detail["dialogue"] and (
@@ -327,7 +347,7 @@ def ask(
         ):
             for b in detail["dialogue"]:
                 lines.append(f"P{b['page']}   “{b['text']}”")
-        if "event" in kinds and re.search(
+        if re.search(
             r"回访|分支|重复|奖励|选项|卡死|再聊|再对话|金币|扣款|revisit|reward|branch|gold|repeat|choice",
             q,
         ):
@@ -382,6 +402,10 @@ def ask(
                         else tr("地图不存在", "Missing map")
                     )
                     lines.append(tag + f"→ M{k} ({x}, {y})   {label}")
+            from .read_reports import METHOD, transfer_howto
+
+            if readonly and METHOD.search(q):
+                lines.append(transfer_howto(en))
             add("review_transfers", "查看传送", "Transfers", ref=ref)
         if "dialogue" in kinds and not detail["dialogue"]:
             lines.append(tr("这个事件没有普通对白。", "No message text on this event."))
@@ -407,6 +431,17 @@ def ask(
                         tr("请核对要修改的对白。", "Check the dialogue to edit.")
                     )
             add("edit", "预览对白修改", "Preview dialogue edit", ref=ref, fields=values)
+        if re.search("引用|哪里用|referenc", q, re.I):
+            for kind, key in reference_ids(q):
+                count = references(p, dict(kind=kind, id=key))["count"]
+                label = {"switch": "开关", "variable": "变量"}.get(kind, kind)
+                lines.append(
+                    tr(
+                        f"{label} {key} · 静态引用 {count} 处。",
+                        f"{kind} {key} · Static references: {count}",
+                    )
+                )
+                add("references", "查看引用", "References", kind=kind, id=key)
         add("locate", "地图定位", "Show on map", ref=ref)
         if detail["activePage"]:
             add("route_trials", "交互路线", "Paths", ref=ref)

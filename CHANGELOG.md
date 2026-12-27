@@ -6,6 +6,12 @@
 
 [← Tsukuru](README.md)
 
+## 1.0.0
+
+- Recover interrupted saves, preview restores and confirm conflicts with external edits.
+- Improved multi-step edits, corrections and battle comparisons. Quests support item, reputation, time and parallel objectives.
+- Explore lore links and history, review MV frames, inspect VX projects in read-only mode and connect to a local llama.cpp server.
+
 ## 0.16.0 · Preview
 
 - Use the conversation timeline to preview questions, jump between turns and expand task steps.

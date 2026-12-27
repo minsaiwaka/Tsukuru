@@ -162,7 +162,13 @@ def live_history(p, history):
         if (
             m.get("failed")
             or m.get("delivery") in ("已撤销", "已放弃")
-            or m.get("state") in ("失败", "未完成")
+            or m.get("state") == "失败"
+            or m.get("state") == "未完成"
+            and not (
+                m.get("verification") == "待确认"
+                and m.get("targets")
+                and any(a.get("op") == "clarify" for a in m.get("actions", []))
+            )
         ):
             pending = None
             continue

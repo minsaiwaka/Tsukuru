@@ -374,11 +374,61 @@ def motion_report(p, a):
                 union = ImageChops.lighter(masks[src], masks[dst]).histogram()[255]
                 changed = ImageChops.difference(masks[src], masks[dst]).histogram()[255]
                 delta.append(round(100 * changed / union, 1) if union else None)
+            changes = dict(
+                jumpRiskFrames=[],
+                upperMotionFrames=[],
+                footMotionFrames=[],
+                baselineRiskFrames=[],
+            )
+            centre = boxes[1]
+            if centre:
+                left, top, right, bottom = centre
+                height = bottom - top
+                for j in (0, 2):
+                    box = boxes[j]
+                    if box is None:
+                        continue
+                    diff = ImageChops.difference(masks[j], masks[1]).getbbox()
+                    if diff is None:
+                        continue
+                    dx, dy = box[0] - left, box[1] - top
+                    # A translation moves opposite bounds together. A raised limb
+                    # or changing cape usually changes just one side.
+                    if (
+                        abs(dx) >= max(2, (right - left) * 0.12)
+                        and abs(box[2] - right - dx) <= 1
+                    ) or (
+                        abs(dy) >= max(2, height * 0.1)
+                        and abs(box[3] - bottom - dy) <= 1
+                    ):
+                        changes["jumpRiskFrames"].append(j + 1)
+                    elif box[3] != bottom:
+                        changes["baselineRiskFrames"].append(j + 1)
+                    elif diff[3] <= top + height * 0.7:
+                        changes["upperMotionFrames"].append(j + 1)
+                    elif diff[1] >= top + height * 0.7:
+                        changes["footMotionFrames"].append(j + 1)
             directions.append(
                 dict(
+                    **changes,
                     direction=direction,
                     ground=ground,
                     cycleGround=[ground[t] for t in WALK],
+                    emptyFrames=[j + 1 for j, b in enumerate(boxes) if b is None],
+                    edgeFrames=[
+                        j + 1
+                        for j, b in enumerate(boxes)
+                        if b and (b[0] == 0 or b[1] == 0 or b[2] == w or b[3] == h)
+                    ],
+                    baselineOffsets=[
+                        max(valid) - v if valid and v is not None else None
+                        for v in ground
+                    ],
+                    loopBoundary=dict(
+                        source=WALK[-1] + 1,
+                        target=WALK[0] + 1,
+                        outlineChangePct=delta[-1],
+                    ),
                     drift=drift,
                     outlineChangePct=delta,
                     flags=flags,

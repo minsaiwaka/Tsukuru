@@ -218,9 +218,14 @@ def execute(p, mid, eid, state, choice=None, outcome=None, limit=96):
                     if x[1] - x[0] > 3000:
                         raise Unknown("范围过大")
                     if code == 122:
-                        if x[3] not in (0, 1):
+                        if x[3:6] == [3, 7, 4] and "playSeconds" in s:
+                            value = s["playSeconds"]
+                        elif x[3] not in (0, 1):
                             raise Unknown("变量依赖随机数或脚本")
-                        value = x[4] if not x[3] else s["variables"].get(str(x[4]), 0)
+                        else:
+                            value = (
+                                x[4] if not x[3] else s["variables"].get(str(x[4]), 0)
+                            )
                     for j in range(x[0], x[1] + 1):
                         if code == 121:
                             flag(s, "switches", j, x[2] == 0)

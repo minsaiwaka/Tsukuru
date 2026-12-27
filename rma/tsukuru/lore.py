@@ -37,7 +37,13 @@ class Library:
         self.aliases = [tuple(normalize(v) for v in group) for group in data["aliases"]]
         for name, note in data["notes"].items():
             self.add(
-                Entry(("note", name), name, note["text"], time=note.get("time", 0))
+                Entry(
+                    ("note", name),
+                    name,
+                    note["text"],
+                    source=f"v{note.get('version', 1)}",
+                    time=note.get("time", 0),
+                )
             )
         for fact in facts["current"]:
             self.add(
@@ -123,6 +129,32 @@ class Library:
                     (-score, key[0] not in ("note", "fact"), -self.items[key].time, key)
                 )
         return [r[-1] for r in sorted(result)]
+
+    def neighbors(self, key):
+        links = set(self.back.get(key, ()))
+        links.update(k for k, refs in self.back.items() if key in refs)
+        return sorted(links, key=lambda k: (self.items[k].title, k))
+
+    def related(self, query, kind=""):
+        """Combine full text and project terminology with explicit graph links."""
+        from .memory import rank
+
+        direct = self.search(query, kind)
+        if not query.strip():
+            return direct
+        keys = list(self.docs)
+        expanded = [query]
+        for group in self.aliases:
+            if any(v in normalize(query) for v in group):
+                expanded.extend(group)
+        ranked = rank(" ".join(expanded), [" ".join(self.docs[k]) for k in keys])
+        seeds = [keys[i] for i in ranked[:32]]
+        near = [n for k in seeds[:6] for n in self.neighbors(k)]
+        return list(
+            dict.fromkeys(
+                k for k in [*direct, *seeds, *near] if not kind or k[0] == kind
+            )
+        )
 
     def render(self, key, tr):
         # Use opaque, local indices. Never render untrusted HTML or load remote resources.

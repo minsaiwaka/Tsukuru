@@ -57,11 +57,22 @@ def exists_link(p):
 
 class Project:
     def __init__(self, root=""):
+        self.recovered = None
+        if root:
+            from .transactions import exclusive
+
+            with exclusive(Path(root).resolve()) as (_, self.recovered):
+                self._load(root)
+        else:
+            self._load(root)
+
+    def _load(self, root):
         self.root = str(Path(root).resolve()) if root else ""
         self.demo = not self.root
         self.db = {}
         self.maps = {}
         self.files = {}
+        self._row_cache = None
         self.assets = {}
         self.edits = []
         self.changed = set()
@@ -85,13 +96,18 @@ class Project:
             markers = [
                 f for f in d.iterdir() if f.suffix.lower() in MARKERS and f.is_file()
             ]
-            check(len(markers) == 1, "请选择只含一个 XP、VX Ace、MV 或 MZ 入口的目录。")
+            check(
+                len(markers) == 1,
+                "请选择只含一个 XP、VX、VX Ace、MV 或 MZ 入口的目录。",
+            )
             self.marker = markers[0]
             self.version = MARKERS[self.marker.suffix.lower()].replace(" ", "")
-            self.legacy = self.version in ("XP", "VXAce")
+            self.legacy = self.version in ("XP", "VX", "VXAce")
             self.suffix = (
                 ".rxdata"
                 if self.version == "XP"
+                else ".rvdata"
+                if self.version == "VX"
                 else ".rvdata2"
                 if self.legacy
                 else ".json"
@@ -206,6 +222,7 @@ class Project:
             focus=self.focus,
             rev=self.rev,
             stamp=self.initial_stamp,
+            recovered=self.recovered,
         )
 
     def state(self):
@@ -281,6 +298,11 @@ class Project:
             "flags": at(self.tiles, m.get("tilesetId"), {}).get("flags", []),
             "sizes": {str(i): [v["width"], v["height"]] for i, v in self.maps.items()},
         }
+
+    def search_rows(self):
+        if self._row_cache is None or self._row_cache[0] != self.rev:
+            self._row_cache = (self.rev, list(self.rows()))
+        return self._row_cache[1]
 
     def rows(self):
         def lines(cmds, loc):
@@ -407,6 +429,7 @@ class Project:
         return result
 
     def stage(self, name, args):
+        check(self.version != "VX", self.version + " 工程仅支持只读检查。")
         from .editing import edit
 
         work = self.fork()
@@ -440,46 +463,23 @@ class Project:
         check(self.stamp() == self.initial_stamp, "工程已变化，请重新核对。")
         data = self.outputs()
         before = {}
-        created = set()
-        for rel, content in data.items():
-            check(
-                rel in self.files or self.demo or not child(self.root, rel).exists(),
-                "文件已存在 " + rel,
+        from .transactions import commit, exclusive
+        from contextlib import nullcontext
+
+        with (
+            exclusive(self.root) if apply else nullcontext((None, None)) as (
+                directory,
+                _,
             )
-            before[rel] = self.original(rel)
-            if rel not in self.files:
-                created.add(rel)
-        folder = "output/" + uuid.uuid4().hex
-        for rel, content in data.items():
-            store.write(folder + "/after/" + rel, content)
-            if rel not in created:
-                store.write(folder + "/before/" + rel, before[rel])
-        store.write(
-            folder + "/review.json",
-            dump(
-                dict(
-                    root=self.root, title=self.title, edits=self.edits, files=list(data)
+        ):
+            for rel in data:
+                check(
+                    rel in self.files
+                    or self.demo
+                    or not child(self.root, rel).exists(),
+                    "文件已存在 " + rel,
                 )
-            ).encode(),
-        )
-        if apply:
-            written = []
-            try:
-                for rel, content in data.items():
-                    f = child(self.root, rel)
-                    self.original(rel)
-                    atomic(f, content, rel in created)
-                    written.append(rel)
-                    check(f.read_bytes() == content, "写入核对失败。")
-                Project(self.root)
-            except Exception:
-                for rel in reversed(written):
-                    f = child(self.root, rel)
-                    if f.read_bytes() != data[rel]:
-                        continue
-                    if rel in created:
-                        f.unlink()
-                    else:
-                        atomic(f, before[rel])
-                raise
-        return folder
+                before[rel] = self.original(rel) if rel in self.files else None
+            return commit(
+                self, store, before, data, self.edits, apply, atomic, directory
+            )

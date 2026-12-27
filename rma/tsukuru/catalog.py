@@ -188,9 +188,16 @@ def registry(p, session=False, live=False):
         from .execution import resolve_schema
 
         defs.append(resolve_schema())
+    else:
+        from .questflow import extend_schema
+
+        defs = [
+            extend_schema(row) if row["name"] == "draft_quest" else row for row in defs
+        ]
     return {
         row["name"]: row
         for row in defs + (SESSION if session else [])
+        if p.version != "VX" or not (editing(row["name"]) or row["name"] in LIVE)
         if (
             row["name"] not in LIVE
             or live
@@ -400,7 +407,7 @@ def tool(p, name, a):
     if name == "project":
         return p.info()
     if name == "search_project":
-        return analyze(name, list(p.rows()), a)
+        return analyze(name, p.search_rows(), a)
     if name in ("review_events", "review_layers", "game_plan", "growth_scenario"):
         return analyze(name, data_for(p, name, a), a)
     if name == "review_transfers":
@@ -468,7 +475,8 @@ def tool(p, name, a):
     if name in ("sprites", "plugins", "asset_catalog", "music_audit"):
         return assets(p, name, a)
     if name == "rm_guide":
-        rows = resource("resources/handbook.json")[p.version]
+        rows = resource("resources/handbook.json").get(p.version, {})
+        check(not a.get("topic") or a["topic"] in rows, "当前引擎没有此主题。")
         if not a.get("topic"):
             return dict(
                 topics=[dict(key=k, title=v["summary"]) for k, v in rows.items()]

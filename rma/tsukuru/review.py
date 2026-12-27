@@ -289,6 +289,23 @@ def references(p, a):
                 and x[1] == key
             ):
                 add(ref, "branch")
+            if kind == "variable" and (
+                k in (103, 104)
+                and x
+                and x[0] == key
+                or k == 111
+                and len(x) >= 4
+                and x[0] == 1
+                and x[2] == 1
+                and x[3] == key
+                or k in (125, 126, 127, 128)
+                and len(x) >= 3
+                and x[-2] == 1
+                and x[-1] == key
+                or k == 301
+                and x[:2] == [1, key]
+            ):
+                add(ref, "operand")
             if k == 117 and kind == "common" and x[0] == key:
                 add(ref, "call")
             if k == 201 and not x[0] and kind == "map" and x[1] == key:

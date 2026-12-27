@@ -78,6 +78,24 @@ SCENE = {"layers", "light", "terrain", "scene"}
 
 def guidance(p, keys, en=False):
     notes = [TOPICS[k][2 if en else 1] for k in keys]
+    if "light" in keys and "scene" in keys:
+        notes.append(
+            "Inside, check both door jambs one tile apart. Keep contact shade under the feet as the cast shadow turns away from the lamp."
+            if en
+            else "室内先标出灯位，让角色从门框左右各走一格。投影应背向灯位，接触阴影留在脚底。"
+        )
+    if "scene" in keys and "effects" in keys:
+        notes.append(
+            "For wet streets, put reflections below the actors, mask rain under eaves and compare the doorway with weather off."
+            if en
+            else "雨夜把积水反光放在人物下层，屋檐下遮掉雨线。开关天气层，对照门口轮廓和地面反光的透明度。"
+        )
+    if "effects" in keys and "scene" not in keys:
+        notes.append(
+            "Compare the frame before, at and after impact with all actors present. Move bursts behind allies if a second telegraph disappears."
+            if en
+            else "多人战斗逐帧对照命中前一帧、判定帧和后一帧。若下一处预警被盖住，把余波移到角色后层，再叠放两次技能复查。"
+        )
     if not p.legacy and keys:
         unit = p.system.get("tileSize", 48) if p.version == "MZ" else 48
         if SCENE.intersection(keys):
@@ -174,6 +192,12 @@ def local_review(p, data, text, en):
             lines.append(
                 f"M{a['mapId']} ({a['x']}, {a['y']})  {title}  {r['layers']} / {r['starLayers']} / {r['shadow']} {shade} / {r['directions']}"
             )
+            if corners and r["starLayers"]:
+                lines.append(
+                    "Compare the canopy, baked shade and shadow brush separately during playback."
+                    if en
+                    else "逐层切换星标图块、贴图暗部和阴影笔，对照角色经过时的遮挡与叠暗。"
+                )
         elif row["tool"] == "review_layers":
             s = r["shading"]
             mid = a["mapId"]
@@ -216,6 +240,21 @@ def local_review(p, data, text, en):
                             else ""
                         )
                     )
+                    for field, zh, eng in (
+                        ("emptyFrames", "空白或高透明", "Empty or translucent"),
+                        ("edgeFrames", "贴边", "Edge contact"),
+                        ("jumpRiskFrames", "整体跳移风险", "Possible pose jump"),
+                        ("baselineRiskFrames", "底边偏移", "Baseline offset"),
+                        ("upperMotionFrames", "上部轮廓变化", "Upper outline change"),
+                        ("footMotionFrames", "脚部轮廓变化", "Foot outline change"),
+                    ):
+                        if d.get(field):
+                            indices = ", ".join(map(str, d[field]))
+                            lines[-1] += (
+                                f" · {eng} #{indices}"
+                                if en
+                                else f" · {zh} 第 {indices} 帧"
+                            )
     return dict(
         content="\n".join(lines + guidance(p, keys, en)),
         actions=actions,

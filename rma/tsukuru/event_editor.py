@@ -302,6 +302,8 @@ class EventEditor(QDialog):
             and self.sprite.currentData() == "$" + self.art["name"]
         ):
             art = self.art
+        if self.w.restricted_mode():
+            return
         self.save.setEnabled(False)
 
         async def submit():

@@ -34,6 +34,11 @@
     "https://api.link-ai.tech/v1/chat/completions",
     "chat"
   ],
+  "llamacpp": [
+    "llama.cpp · Local",
+    "http://127.0.0.1:8080/v1/chat/completions",
+    "chat"
+  ],
   "local": [
     "本机 · OpenAI 兼容",
     "",

@@ -7,7 +7,7 @@ of generated commands. The contract survives a checkpoint and draft replay.
 
 from copy import deepcopy
 import re
-from .semantics import words, reference_ids
+from .semantics import words, reference_ids, QUOTES
 from .editing import cmd, page, place, say
 from .events import execute, state_for
 from .project import active
@@ -15,6 +15,7 @@ from .review import references
 from .routes import Grid, route, locate
 from .store import check
 from .tools import definition
+from . import quest_rules
 
 
 def extend_schema(original):
@@ -38,12 +39,13 @@ def extend_schema(original):
         ["label", "reply", "complete", "gold"],
     )["parameters"]
     props.update(
+        rules=quest_rules.schema(),
         milestones=dict(type="array", items=node, minItems=1, maxItems=6),
         outcomes=dict(type="array", items=branch, minItems=2, maxItems=6),
     )
     spec["description"] = (
         spec["description"].replace("两个 NPC", "多角色")
-        + " 可用 milestones 按顺序指定中间角色和对白。多结局用 outcomes 定义末站选项、回应、交付对白和一次性金币，取代顶层 complete/gold。先登记各角色 event 目标。"
+        + " 可用 milestones 按顺序指定中间角色和对白。多结局用 outcomes 定义末站选项、回应、交付对白和一次性金币，取代顶层 complete/gold。先登记各角色 event 目标。可选 rules 仅按明确要求添加。requiredItemId 交付一件物品，reputationVariableId 与 reputationGain 增加声望，parallelSwitchIds 指定两个并行节点的独立开关，timeLimitSeconds、clockVariableId、deadlineVariableId 与 expiredText 限时交付，declineText 启用拒绝和取消。"
     )
     # Ordinary two-actor requests keep their existing arguments.
     spec["parameters"]["required"] = [
@@ -77,6 +79,9 @@ def bind(p, a):
 
 
 def compile_quest(p, a):
+    quest_rules.validate(p, a)
+    rules = a.get("rules", {})
+    parallel = rules.get("parallelSwitchIds")
     var = a["variableId"]
     check(0 < var < len(p.system.get("variables", [])), "支线进度变量不存在。")
     check(
@@ -105,15 +110,25 @@ def compile_quest(p, a):
     paid = reward_start + len(branches)
     g = actors[0]
     pages = [
-        page(g, [*say(p, a["offer"]), advance(1)]),
+        page(g, quest_rules.start(p, rules, [*say(p, a["offer"]), advance(1)])),
         page(g, say(p, a["reminder"]), gate(1)),
     ]
     for i, b in enumerate(branches):
         pages.append(
             page(
                 g,
-                [*say(p, b["complete"]), cmd(125, 0, 0, b["gold"]), advance(paid)],
-                gate(reward_start + i),
+                quest_rules.claim(
+                    p,
+                    rules,
+                    [*say(p, b["complete"]), cmd(125, 0, 0, b["gold"]), advance(paid)],
+                    advance(paid),
+                ),
+                gate(reward_start + i)
+                | (
+                    dict(itemValid=True, itemId=rules["requiredItemId"])
+                    if rules.get("requiredItemId")
+                    else {}
+                ),
             )
         )
     pages.append(page(g, say(p, a["after"]), gate(paid)))
@@ -134,15 +149,31 @@ def compile_quest(p, a):
                 )
             lines.append(cmd(404))
         else:
-            lines.append(advance(i + 1))
+            if parallel and not last:
+                switch = parallel[i - 1]
+                lines.append(cmd(121, switch, switch, 0))
+            else:
+                lines.append(advance(i + 1))
+        entry, done = gate(i), gate(i + 1)
+        if parallel:
+            entry = gate(1)
+            if last:
+                entry.update(
+                    switch1Valid=True,
+                    switch2Valid=True,
+                    switch1Id=parallel[0],
+                    switch2Id=parallel[1],
+                )
+            else:
+                done = dict(switch1Valid=True, switch1Id=parallel[i - 1])
         result.append(
             place(
                 p,
                 n,
                 [
                     page(n, say(p, a.get("before", "…"))),
-                    page(n, lines, gate(i)),
-                    page({}, [], gate(i + 1)) | dict(through=True),
+                    page(n, lines, entry),
+                    page({}, [], done) | dict(through=True),
                 ],
             )
         )
@@ -206,6 +237,11 @@ def verify_quest(p, a):
         check(len(row["rewards"]) == int(amount > 0), "支线奖励次数不符。")
         return row["state"]
 
+    if a.get("rules"):
+        runs = quest_rules.verify(p, a, refs, interact, silent, changed)
+        return dict(
+            scope="static", complete=True, branches=runs, route=walked, rules=a["rules"]
+        )
     actors = nodes(a)
     state = start
     pos = p.start
@@ -293,6 +329,16 @@ def delivery(a, en=False):
         ]
         if pending:
             lines.append("未指定行走图的角色  " + "、".join(pending))
+    if a.get("rules"):
+        r = a["rules"]
+        for k, label, enlabel in [
+            ("requiredItemId", "交付物品", "Item"),
+            ("timeLimitSeconds", "限时（秒）", "Time limit (s)"),
+            ("reputationGain", "声望", "Reputation"),
+            ("parallelSwitchIds", "并行开关", "Parallel switches"),
+        ]:
+            if k in r:
+                lines.append(f"{enlabel if en else label}  {r[k]}")
     return "\n".join(lines)
 
 
@@ -324,10 +370,38 @@ def brief(text):
         limits["gold"] = [
             int(v) for values in prizes for v in re.findall(r"\d+", values)
         ]
+    # Preserve case and punctuation in explicitly enumerated choice captions.
+    groups = re.findall(
+        r"(?:选一|选项|选择|分支|结局)\s*[（(]([^()（）\n]{1,390})[）)]",
+        QUOTES.sub(" ", text),
+    )
+    if not groups:
+        groups = re.findall(
+            r"(?:选项|选择|分支|结局)(?:按顺序|依次|分别)?(?:是|为|[：:])\s*([^。；，\n]{1,160}、[^。；，\n]{1,160})",
+            QUOTES.sub(" ", text),
+        )
+    if len(groups) == 1:
+        labels = [v.strip() for v in re.split("[、,，]", groups[0])]
+        if 2 <= len(labels) <= 6 and all(labels) and len(set(labels)) == len(labels):
+            limits["labels"] = labels
     limits["keepLinks"] = bool(
         re.search(r"(?:保留|沿用|不动|不改).{0,8}(?:传送|连接)|keep.{0,15}transfers", q)
     )
     return limits
+
+
+def check_existing_events(before, after):
+    """Adding quest actors must preserve all pre-existing event pages."""
+    for mid, original in before.maps.items():
+        if original is after.maps.get(mid):
+            continue
+        current = after.map(mid)["events"]
+        for eid, event in enumerate(original["events"]):
+            if event:
+                check(
+                    eid < len(current) and current[eid] == event,
+                    f"支线改动了原有事件 M{mid} E{eid}，已撤回。",
+                )
 
 
 def check_scope(p, a, checks, limits=None):
@@ -339,6 +413,11 @@ def check_scope(p, a, checks, limits=None):
             )
         places = [{k: n[k] for k in ("mapId", "x", "y")} for n in nodes(a)]
         check(places == limits["places"], "支线角色顺序、地图或坐标与指令不符。")
+        if limits.get("labels"):
+            check(
+                [v.get("label") for v in endings(a)] == limits["labels"],
+                "请逐字使用指定选项并保留顺序：" + "、".join(limits["labels"]),
+            )
         gold = limits.get("gold", [])
         amounts = [v["gold"] for v in endings(a)]
         if gold:

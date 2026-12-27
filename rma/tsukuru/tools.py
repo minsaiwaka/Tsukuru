@@ -9,10 +9,11 @@ from unicodedata import normalize
 MARKERS = {
     ".rxproj": "XP",
     ".rvproj2": "VX Ace",
+    ".rvproj": "VX",
     ".rpgproject": "MV",
     ".rmmzproject": "MZ",
 }
-PLANNED = {".rvproj": "VX", ".lmt": "2000 / 2003", ".ldb": "2000 / 2003"}
+PLANNED = {".lmt": "2000 / 2003", ".ldb": "2000 / 2003"}
 SEARCH = {
     "name": "search_project",
     "description": "跨地图查找事件、台词、选项、注释、公共事件、开关、变量及数据库名称。返回页码、行号和坐标。多个关键词以空格分隔。",
@@ -41,9 +42,12 @@ def project_path(value):
     path = Path(value.strip().strip('"')).expanduser()
     if path.is_file() or path.suffix.lower() in MARKERS and not path.is_dir():
         ext = path.suffix.lower()
+        if ext == ".rvproj":
+            check((path.parent / "Data/System.rvdata").is_file(), "缺少 VX 工程数据。")
         check(ext not in PLANNED, f"RPG Maker {PLANNED.get(ext)} 尚未适配。")
         check(
-            ext in MARKERS and path.is_file(), "请选择 XP、VX Ace、MV 或 MZ 工程文件。"
+            ext in MARKERS and path.is_file(),
+            "请选择 XP、VX、VX Ace、MV 或 MZ 工程文件。",
         )
         path = path.parent
     check(path.is_dir(), "找不到工程目录。")

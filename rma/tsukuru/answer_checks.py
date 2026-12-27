@@ -49,6 +49,8 @@ def ground(receipt, result):
         receipt["fact"] = dict(
             distance=routes[0]["distance"] if routes else None,
             singleMap=bool(routes and len(routes[0].get("legs", [])) == 1),
+            conditionalEvents=result.get("conditionalEvents", []),
+            stop=result.get("stop", ""),
             moves=[
                 r["legs"][0].get("moves", [])
                 for r in routes
@@ -91,7 +93,13 @@ def ground(receipt, result):
         receipt["fact"] = dict(attributes=result["attributes"])
     elif receipt["tool"] == "battle_trials":
         receipt["fact"] = dict(
-            winRate=result.get("winRate"), trials=result.get("trials")
+            winRate=result.get("winRate"),
+            trials=result.get("trials"),
+            medianTurns=result.get("medianTurns"),
+            timeouts=result.get("timeouts"),
+            wins=result.get("wins"),
+            losses=result.get("losses"),
+            netGold=result.get("netGoldPerAttempt"),
         )
     elif receipt["tool"] == "references":
         receipt["fact"] = dict(count=result.get("count"))
@@ -151,10 +159,31 @@ def wrong_path(p, text, route, positions):
     mid, x, y = p.start
     if route["args"]["mapId"] != mid:
         return False
+    # A prose direction must agree with the next explicit coordinate pair.
+    # Use the actual grid so that looping edges remain valid.
     grid = None
+    for move in re.finditer(
+        r"(?:先|向|往|再)([上下左右])(?:移|走|行)?(?:一|1)步[^。；\n()]{0,16}"
+        r"\((\d{1,5}),\s*(\d{1,5})\)\s*(?:→|->)\s*\((\d{1,5}),\s*(\d{1,5})\)",
+        text,
+    ):
+        d = {"上": 8, "下": 2, "左": 4, "右": 6}[move[1]]
+        if grid is None:
+            grid = Grid(p, mid, sparse=True)
+        if dict(grid.exits((int(move[2]), int(move[3])))).get(d) != (
+            int(move[4]),
+            int(move[5]),
+        ):
+            return True
+    text = re.sub(r"[上下左右]{3,128}", lambda m: "→".join(m[0]), text)
     for seq in PATH.finditer(text):
         tokens = re.findall(r"([上下左右])(?:\s*[x×*]\s*(\d{1,4}))?", seq[0])
         if sum(int(n or 1) for _, n in tokens) != route["distance"]:
+            if not re.search(
+                r"片段|局部|部分|前几步|开头|最后几步",
+                text[max(0, seq.start() - 25) : seq.start()],
+            ):
+                return True
             continue
         if grid is None:
             grid = Grid(p, mid, sparse=True)
@@ -343,21 +372,116 @@ def value_checks(p, text, rows, goals, prior=None):
     trials = [
         r for r in rows if r["step"] == "battle_trials" and r.get("winRate") is not None
     ]
-    rates = re.findall(r"(?<!\d)(\d{1,3}(?:\.\d+)?)\s*%", text)
-    if (
-        rates
-        and trials
-        and len(rates) == len(trials)
-        and re.search("胜率|win rate", text)
+    if trials and not battle_matches(text, trials):
+        yield "请逐组核对职业、敌人、等级、场次和胜率，不得遗漏或重复。"
+
+
+def attribute_summary(p, job, en):
+    from .contracts import STAT_KEYS
+
+    query = words(job.get("activeText", job["text"]))
+    if re.search(
+        r"再查|另|同时|是否|高吗|低吗|多吗|超过|如果|若|并且|落点|地图|路线|图层|指向|传送|原话|对白|台词|引用|开关|变量|描述|技能|特性|掉落|经验|奖励|变化|原话|翻译|格式|表格|json|explain|drop|skill|experience|reward",
+        query,
     ):
-        for value in rates:
-            tolerance = 0.5 * 10 ** (-len(value.partition(".")[2]))
-            if all(
-                abs(r["winRate"] * 100 - float(value)) > tolerance + 1e-8
-                for r in trials
-            ):
-                yield "胜率与本轮战斗模拟结果不符。"
-                break
+        return
+    work = job.get("work", [])
+    rows = facts(p, job)
+    keys = list(dict.fromkeys(STAT_KEYS[PARAMS[m[1]]] for m in STAT.finditer(query)))
+    if (
+        not keys
+        or not work
+        or len(work) != len(rows)
+        or not all(
+            r.get("attributes")
+            and r["step"] == "database"
+            and r["args"].get("table") == "Enemies"
+            for r in rows
+        )
+    ):
+        return
+    result = []
+    for row in rows:
+        foe = next(
+            (f for f in row["attributes"] if f["id"] == row["args"].get("id")), None
+        )
+        if not foe or any(k not in foe["values"] for k in keys):
+            return
+        values = foe["values"]
+        order = keys[:]
+        if re.search("高到低|降序|descending|低到高|升序|ascending", query):
+            order.sort(
+                key=values.get, reverse=bool(re.search("高到低|降序|descending", query))
+            )
+        label = ("Enemy" if en else "敌人") + f" {foe['id']} · {foe['name']}"
+        result.append(label + "   " + " · ".join(f"{k} {values[k]}" for k in order))
+    return "\n".join(result)
+
+
+def battle_matches(text, trials):
+    remaining = list(trials)
+    for line in re.split(r"[。；;\n，]|,\s*(?=\d+\s*级|lv\.?|level)", text):
+        rates = re.findall(r"(?<![\d.-])(\d{1,3}(?:\.\d+)?)\s*%", line)
+        if not rates:
+            continue
+        labels = {
+            "classId": r"(?:职业|class)\s*#?(\d+)",
+            "enemyId": r"(?:敌人|enemy)\s*#?(\d+)",
+            "level": r"(?:(\d+)\s*级|(?:lv\.?|level)\s*(\d+))",
+            "trials": r"(\d+)\s*(?:场|次|trials|runs)",
+        }
+        candidates = remaining[:]
+        for key, pattern in labels.items():
+            nums = {
+                int(next(v for v in m.groups() if v))
+                for m in re.finditer(pattern, line, re.I)
+            }
+            if nums:
+                candidates = [
+                    r for r in candidates if nums == {r["args"].get(key, r.get(key))}
+                ]
+        if len(candidates) != 1 or len(rates) != 1:
+            return False
+        r = candidates[0]
+        value = rates[0]
+        tolerance = 0.5 * 10 ** (-len(value.partition(".")[2]))
+        if abs(r["winRate"] * 100 - float(value)) > tolerance + 1e-8:
+            return False
+        remaining.remove(r)
+    return not remaining
+
+
+def battle_summary(p, job, en=False):
+    rows = facts(p, job)
+    steps = job.get("work", [])
+    if (
+        not steps
+        or len(rows) != len(steps)
+        or not all(
+            r["step"] == "battle_trials"
+            and r.get("winRate") is not None
+            and {"classId", "enemyId", "level"} <= r["args"].keys()
+            and r.get("trials") == r["args"].get("trials", r.get("trials"))
+            for r in rows
+        )
+    ):
+        return
+    lines = []
+    for r in rows:
+        a = r["args"]
+        if en:
+            line = f"Class {a['classId']} · Lv. {a['level']} · Enemy {a['enemyId']} · {r['trials']} trials · Win rate {r['winRate']:.2%}"
+        else:
+            line = f"职业 {a['classId']} · {a['level']} 级 · 敌人 {a['enemyId']} · {r['trials']} 场 · 胜率 {r['winRate']:.2%}"
+        for key, zh, english in (
+            ("medianTurns", "回合中位数", "Median turns"),
+            ("timeouts", "超时", "Timeouts"),
+            ("netGold", "场均净收益", "Net gold per trial"),
+        ):
+            if r.get(key) is not None:
+                line += f" · {english if en else zh} {r[key]}"
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def validate_answer(p, job, answer, goals):
@@ -370,7 +494,12 @@ def validate_answer(p, job, answer, goals):
     if answer.startswith("[NEED_INPUT]"):
         return []
     errors = []
-    if goals and re.search(
+    if re.search(
+        r"(?<!未)(?<!没)(?<!不)(?:已(?:经)?|成功)(?:完成|通过|成功)?(?:实机试玩|试玩通过|实机验证|实机测试)|playtest (?:passed|completed)",
+        text,
+    ) and not any(v.get("passed") for v in job.get("plays", []) if isinstance(v, dict)):
+        errors.append("没有通过的试玩回执，请区分静态检查与实际试玩。")
+    if re.search(
         r"(?<!未)(?<!没)(?<!不)(?:已(?:经)?(?:成功)?|成功)(?:实际|正式|直接|完成)?(?:写入(?!到?草稿)|落盘|保存到(?:硬盘|磁盘|工程|项目)|应用到(?:工程|项目))"
         r"|\b(?:saved|written|applied) to (?:the )?(?:disk|project|files?)\b",
         text,
@@ -464,11 +593,37 @@ def recover_reads(p, job, language):
         if report and report.get("actions"):
             return report["content"]
         return
-    if not {"route_trials", "references"}.issubset(names) or names - {
-        "route_trials",
-        "references",
-        "inspect_map",
-    }:
+    if not en and "route_trials" in names and re.search("面向|面朝|朝向|站位", q):
+        from .read_reports import read_report
+
+        report = read_report(p, job)
+        if report:
+            return report
+    if not en and "inspect_map" in names and any(r.get("transfer") for r in work):
+        # When the user asks for both a destination and page metadata, the
+        # generic landing-only fallback would silently drop part of the query.
+        # Use the full receipt, including the page's trigger and the actual
+        # landing status. A required verification still has to pass.
+        if re.search("触发|事件页|页码|触碰|接触|是否|能否|[吗？?]", q):
+            from .read_reports import read_report
+
+            report = read_report(p, job)
+            if report:
+                return report
+    inspect_only = (
+        names == {"inspect_map"}
+        and any(step.get("transfer") for step in work)
+        and re.search(r"台词|对白|原文|原话|dialogue|verbatim", q, re.I)
+    )
+    if not inspect_only and (
+        not {"route_trials", "references"}.issubset(names)
+        or names
+        - {
+            "route_trials",
+            "references",
+            "inspect_map",
+        }
+    ):
         return
     if re.search(
         r"分析|对比|绕行|原因|解释|条件|每一|列出|具体位置|why|explain|compare|list",
@@ -512,6 +667,20 @@ def recover_reads(p, job, language):
             if face:
                 line += f", facing {face[1]}" if en else f"，朝{face[0]}"
             lines.append(line)
+        elif kind == "inspect_map" and step.get("transfer"):
+            points = record.get("landings", [])
+            if len(points) != 1 or not points[0].get("target"):
+                return
+            hit = points[0]
+            if hit["status"] != "missing_map":
+                return
+            mid, x, y = hit["target"]
+            name = p.event(a["mapId"], a["eventId"])["name"]
+            lines.append(
+                f"{name} · target map M{mid} missing · landing ({x}, {y})"
+                if en
+                else f"{name} · 目标地图 M{mid} 不存在 · 传送落点 ({x}, {y})"
+            )
         elif kind == "inspect_map" and "eventId" in a and not step.get("transfer"):
             ev = p.event(a["mapId"], a["eventId"])
             blocks = list(dialogue_blocks(ev))
@@ -529,14 +698,13 @@ def route_summary(p, job, language):
     if not (
         len(work) == 1
         and work[0]["tool"] == "route_trials"
-        and job["understanding"].get("followUp")
         and language == "zh-CN"
         and not job.get("assignment")
     ):
         return
     query = words(job.get("activeText", job["text"]))
-    if not re.search("几步|几格|步数|多少步", query) or re.search(
-        "别的|绕|替代|另外|别处|几条|如果|要是|解释|为什么|分析|建议|风险|格式|阻挡|报告|对比|分支|回访|修复|传送|台词",
+    if not re.search("几步|几格|步数|多少步|最短距离", query) or re.search(
+        "别的|绕|替代|另外|别处|几条|如果|要是|解释|为什么|分析|建议|风险|格式|阻挡|报告|对比|分支|回访|修复|传送|台词|原文|对白|经过|开关|变量|怎么触发|通行|顺便|先后|再查|同时",
         query,
     ):
         return
@@ -550,9 +718,13 @@ def route_summary(p, job, language):
     event = p.event(args["mapId"], args["eventId"])
     point = record["positions"][0]
     dirs = {2: "下", 4: "左", 6: "右", 8: "上"}
+    if not record.get("singleMap") or len(record["moves"][0]) != record["distance"]:
+        return
     moves = " → ".join(dirs.get(d, "") for d in record["moves"][0])
+    face = dirs.get(point.get("d"))
     return (
         f"{event['name']}最短 {record['distance']} 步，交互站位 M{point['mapId']} ({point['x']}, {point['y']})。"
+        + (f"朝{face}。" if face else "")
         + (f"\n{moves}" if moves else "")
     )
 
@@ -638,7 +810,7 @@ def brief_result(p, job, language, *, repair=False):
             continue
         else:
             return
-    if not any(r.get("goal") for r in work):
+    if not any(r.get("goal") or r.get("tool") == "revise_dialogue" for r in work):
         return
     if any(
         r.get("unchangedErrors") and r["revision"] == p.rev for r in job["evidence"]

@@ -251,7 +251,9 @@ def load(p):
         return unpack(p.read("Data/" + k + p.suffix))
 
     xp = p.version == "XP"
-    p.system = extract(data("System"))
+    system = data("System")
+    vx = p.version == "VX"
+    p.system = extract(system)
     if not p.system.get("gameTitle"):
         title = re.search(
             r"(?im)^Title=(.*)$", p.read("Game.ini").decode("utf8", "replace")
@@ -263,7 +265,11 @@ def load(p):
         p.infos.extend([None] * max(0, mid + 1 - len(p.infos)))
         p.infos[mid] = dict(id=mid, **extract(r))
     p.tiles = []
-    for t in data("Tilesets"):
+    if vx:
+        # VX stores one global passage table on System, without per-map tilesets.
+        flags = table(system.fields["@passages"])[1]
+        p.tiles = [None, dict(name="VX", flags=flags)]
+    for t in [] if vx else data("Tilesets"):
         if not t:
             p.tiles.append(None)
             continue
@@ -295,7 +301,7 @@ def load(p):
         (w, h, z), cells = table(r["@data"])
         n = w * h
         check(
-            w == r["@width"] and h == r["@height"] and z == (3 if xp else 4),
+            w == r["@width"] and h == r["@height"] and z == (3 if xp or vx else 4),
             "地图尺寸不匹配。",
         )
         layers = cells[: 3 * n] + [0] * (3 * n)
@@ -310,7 +316,7 @@ def load(p):
         p.maps[mid] = dict(
             width=w,
             height=h,
-            tilesetId=r["@tileset_id"],
+            tilesetId=1 if vx else r["@tileset_id"],
             scrollType=r.get("@scroll_type", 0),
             displayName=extract(r.get("@display_name")),
             data=layers,

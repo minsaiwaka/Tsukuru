@@ -85,6 +85,9 @@ class Conversation:
         if mid not in p.maps:
             self.info(self.L("地图已变化，请重新查询。", "Map changed. Ask again."))
             return
+        if op in ("batch", "new", "edit", "forge") and self.read_only.isChecked():
+            self.info(self.L("当前为只读模式。", "Read-only mode."))
+            return
         if op == "clarify":
             self.selection = ref
             self.prompt.setPlainText(

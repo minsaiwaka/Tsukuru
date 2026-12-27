@@ -15,6 +15,8 @@ def configure(b):
     label, url, protocol = ENDPOINTS[provider]
     model = b["model"].strip()
     check(model and len(model) <= 200, "请填写模型 ID。")
+    if provider == "llamacpp":
+        url = b.get("endpoint") or url
     if not url:
         url = b.get("endpoint") or (
             "http://127.0.0.1:11434/v1/chat/completions" if provider == "local" else ""
@@ -29,7 +31,7 @@ def configure(b):
         and (parts.scheme == "https" or parts.scheme == "http" and local),
         "仅支持 HTTPS 或本机接口。",
     )
-    check(provider != "local" or local, "请选择兼容服务。")
+    check(provider not in ("local", "llamacpp") or local, "请选择兼容服务。")
     if protocol == "chat" and url.rstrip("/").endswith("/v1"):
         url = url.rstrip("/") + "/chat/completions"
     return dict(
@@ -38,6 +40,11 @@ def configure(b):
 
 
 def encode(api, token, messages, tools):
+    from .safety import scrub
+
+    if not api.get("local"):
+        messages = scrub(messages, token)
+        tools = scrub(tools, token)
     family = api["protocol"]
     model = api["model"]
     headers = {"Content-Type": "application/json"}

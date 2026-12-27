@@ -10,7 +10,7 @@ REFERENCE = re.compile(
 )
 SPEECH = r"(?:让|叫|请)\s*(?:他|她|它|对方|这位(?:角色|村民)|该角色|这个人|这名NPC)\s*(?:改口|改为|改成|再)?\s*(?:说|讲|回答|回复|回应|道)"
 REPLACE_VERB = (
-    r"(?:改成|改为|换成|换为|换作|更新为|变更为|写为|写成|改写成|改写为|改作|设为|设成|调整为|替换为|替换成|对白为|台词为|\bto\b|\bwith\b|"
+    r"(?:换台词|换对白|改成|改为|换成|换为|换作|更新为|变更为|写为|写成|改写成|改写为|改作|设为|设成|调整为|替换为|替换成|对白为|台词为|\bto\b|\bwith\b|"
     + SPEECH
     + r")"
 )
@@ -21,16 +21,16 @@ PREFIX_LITERAL = re.compile(
     r'(?:用|拿|使用)\s*[「“"『]([^”」"』]+)[”」"』]\s*(?:来)?(?:替换|换掉|代替)'
 )
 EDIT = re.compile(
-    r"修改|更新|变更|改为|改成|换成|换为|换作|写为|写成|台词为|对白为|改作|设为|设成|调整为|替换|换掉|改一下|编辑|改写|改.{0,28}(?:对白|台词)|\b(?:change|replace|edit|rewrite|update)\b|"
+    r"换台词|换对白|修改|更新|变更|改为|改成|换成|换为|换作|写为|写成|台词为|对白为|改作|设为|设成|调整为|替换|换掉|改一下|编辑|改写|改.{0,28}(?:对白|台词)|\b(?:change|replace|edit|rewrite|update)\b|"
     + SPEECH,
     re.I,
 )
 DEST_VERB = re.compile(
-    r"(?:改|调|挪|移|换|设|修正|修复|调整|修改|重设|设置|指向|移到|变更|更新|传送|送)(?:成|为|到|至|往|去|向)?\s*[:：]?\s*(?=(?:目标|目的地|落点|地图|M\s*#?\s*\d|\d+\s*号地图|坐标|\(|map\b|[\d]+\s*,))|\b(?:to|into|destination)\s+(?=map\b|m\d|\()",
+    r"(?:改|调|挪|移|替换|换|设|修正|修复|调整|修改|重设|设置|设在|落在|指向|移到|变更|更新|传送|传到|送)(?:成|为|到|至|往|去|向)?\s*[:：]?\s*(?=(?:目标|目的地|落点|地图|M\s*#?\s*\d|\d+\s*号地图|坐标|\(|map\b|[\d]+\s*,))|\b(?:to|into|destination)\s+(?=map\b|m\d|\()",
     re.I,
 )
 TRANSFER_WRITE = re.compile(
-    r"(?:把|将).{1,40}传送(?:到|至|去)|修改|修好|修正|修复|重设|设置|调整|调到|重定向|更新|变更|改|换成|挪到|移到|移至|设为|指向改|改指向|(?:change|set|move|fix|repair|retarget|update|redirect)\b",
+    r"(?:把|将).{1,40}传送(?:到|至|去)|传到|修改|修好|修正|修复|重设|设置|调整|调到|重定向|更新|变更|改|替换为|替换成|换为|换成|挪到|移到|移至|设为|指向改|改指向|(?:change|set|move|fix|repair|retarget|update|redirect)\b",
     re.I,
 )
 POINT = re.compile(
@@ -54,7 +54,7 @@ def reference_ids(text):
 
 
 CORRECTION = re.compile(
-    r"(?:不对|讲错了?|说错了?|搞错了?|口误|改一下主意|改主意了?|写错了?|更正(?:一下)?|纠正(?:一下)?|改口|弄错了|应该是|正确的是|以最后.{0,4}为准|\b(?:actually|correction|instead)\b)",
+    r"(?:等等[,， ]*最后|不对|讲错了?|说错了?|搞错了?|口误|改一下主意|改主意了?|写错了?|更正(?:一下)?|纠正(?:一下)?|改口|弄错了|应该是|正确的是|以最后.{0,4}为准|\b(?:actually|correction|instead)\b)",
     re.I,
 )
 
@@ -62,12 +62,20 @@ CORRECTION = re.compile(
 def source_and_destination(q):
     """Keep the target map out of source-event matching."""
     if not TRANSFER_WRITE.search(q) or not re.search(
-        r"传送|落点|出口|入口|门|目标(?=.{0,8}(?:地图|[mM]\d))|transfer|destination|teleport|landing",
+        r"传送|传到|落在|落点|出口|入口|门|目标(?=.{0,8}(?:地图|[mM]\d))|transfer|destination|teleport|landing",
         q,
         re.I,
     ):
         return q, None
     markers = list(DEST_VERB.finditer(q))
+    if not markers and POINT.search(q):
+        markers = list(
+            re.finditer(
+                r"(?:传送|落点|目的地|出口)\s*[,;:]\s*(?:去|到|至|往|通往|前往|目标|目标为|目的地)\s*(?=地图|m\d|map\b)",
+                q,
+                re.I,
+            )
+        )
     if not markers and POINT.search(q):
         # A named destination can precede the coordinates.
         markers = list(

@@ -101,6 +101,54 @@ def replacement(p, ref, text):
     old = [v for v in QUOTES.findall(before) if fold(v) != fold(ref["name"])]
     if old:
         blocks = [b for b in blocks if old[-1] in b["text"]]
+    branch = re.search(
+        r"(失败|胜利|逃跑|取消|loss|win|escape|cancel)(?:的)?(?:分支|路线|时|branch)",
+        words,
+    )
+    if branch:
+        tag = {
+            "失败": 603,
+            "胜利": 601,
+            "逃跑": 602,
+            "取消": 403,
+            "loss": 603,
+            "win": 601,
+            "escape": 602,
+            "cancel": 403,
+        }[branch[1]]
+
+        def inside(b):
+            cmds = p.event(mid, eid)["pages"][b["page"] - 1]["list"]
+            depth = cmds[b["line"] - 1].get("indent", 0)
+            for command in reversed(cmds[: b["line"] - 1]):
+                if command.get("indent", 0) < depth:
+                    if command["code"] == tag:
+                        return True
+                    depth = command.get("indent", 0)
+            return False
+
+        blocks = [b for b in blocks if inside(b)]
+    ordinal = re.search(r"第\s*([一二三四五六七八九十]|\d+)\s*(?:句|段|条对白)", words)
+    if ordinal:
+        n = ordinal[1]
+        index = int(n) if n.isdigit() else "一二三四五六七八九十".index(n) + 1
+        if not page and len({b["page"] for b in blocks}) > 1:
+            return
+        if len(blocks) == 1 and "句" in ordinal[0] and "\n" in blocks[0]["text"]:
+            b = blocks[0]
+            lines = b["text"].split("\n")
+            if not 1 <= index <= len(lines):
+                return
+            lines[index - 1] = literal[1]
+            return dict(
+                mapId=mid,
+                eventId=eid,
+                page=b["page"],
+                line=b["line"],
+                oldText=b["text"],
+                text="\n".join(lines),
+            )
+        blocks = blocks[index - 1 : index] if index > 0 else []
     if len(blocks) != 1:
         return
     b = blocks[0]
@@ -110,7 +158,9 @@ def replacement(p, ref, text):
         page=b["page"],
         line=b["line"],
         oldText=b["text"],
-        text=literal[1],
+        text=b["text"].replace(old[-1], literal[1], 1)
+        if old and old[-1] and b["text"].count(old[-1]) == 1
+        else literal[1],
     )
 
 
@@ -155,6 +205,7 @@ def separate_reads(p, data, text):
 def plan(p, data, text):
     """Infer only unambiguous work. No tool call is derived from quoted text."""
     rows = []
+    original_text = text
     text = data.get("positiveText", text)
     words = fold(QUOTES.sub(" ", text))
     verify = bool(VERIFY.search(words))
@@ -167,8 +218,45 @@ def plan(p, data, text):
             and not data.get("createNpc")
         )
     )
+    # Bare fact questions need the same permission boundary as imperative
+    # lookups, also when a name or polite prefix occurs before the question.
+    if (
+        not WRITE.search(words)
+        and not data.get("createNpc")
+        and not data.get("quest")
+        and re.search(
+            r"有没有|有无|是否|是不是|多少|最少|最短|哪[个里张]|几步|步数|[?？]", words
+        )
+        and not re.search(
+            r"能否|能不能|可不可以|帮我做|草稿|(?:改|设|加|减|调|修|增|删|移|换|放|编|写|补|画|建|做)(?:成|为|到|至|个|一|点|下)",
+            words,
+        )
+    ):
+        readonly = True
     if data.get("unresolvedStep"):
         return [], True
+    if data.get("prohibitChanges"):
+        readonly = True
+    if (
+        data.get("ambiguous")
+        and re.search(r"列出|列一下|分别在哪|各自在哪|list\b", words)
+        and not REPLACEMENT.search(text)
+        and len(data.get("matches", [])) == data.get("matchCount")
+        and data.get("matchCount", 0) <= 12
+    ):
+        refs = data["matches"]
+        if len({v["name"] for v in refs}) == 1 and not re.search(
+            r"(?:改成|改为|新增|删除|修改|替换|编辑|移到|调到|换成)", words
+        ):
+            data.update(readOnly=True, candidateList=True)
+            return [
+                dict(
+                    tool="inspect_map",
+                    args=dict(mapId=v["mapId"], eventId=v["eventId"]),
+                    verify=False,
+                )
+                for v in refs
+            ], True
     if (
         readonly
         and data.get("ambiguous")
@@ -182,11 +270,41 @@ def plan(p, data, text):
         and not readonly
         and not data.get("missingMaps")
         and not data.get("missingEvent")
-        and not data.get("ambiguous")
     ):
         from .questflow import brief
 
         objective = brief(text)
+        if objective and "preserveLanding" in data.get("preserveFields", []):
+            objective["keepLinks"] = True
+        if objective and data.get("ambiguous"):
+            # A route name may be a substring of an instruction, not an actor.
+            # Never apply this exception to a request to modify existing events.
+            refs = data.get("matches", [])
+            positions = {(c["mapId"], c["x"], c["y"]) for c in objective["places"]}
+            only_links = (
+                objective["keepLinks"]
+                and refs
+                and data.get("matchCount") == len(refs)
+                and not data.get("eventIds")
+                and not re.search(
+                    r"删除|修改|替换|重设|挪动|覆盖|改为|改成|replace|move |delete|update ",
+                    words,
+                )
+                and all(
+                    (r["mapId"], r["x"], r["y"]) not in positions
+                    and any(
+                        cmd["code"] == 201
+                        for pg in p.event(r["mapId"], r["eventId"])["pages"]
+                        for cmd in pg["list"]
+                    )
+                    for r in refs
+                )
+            )
+            if not only_links:
+                return [], True
+            data["retainedTransfers"] = refs
+            data.update(matches=[], matchCount=0)
+            data.pop("ambiguous", None)
         if objective:
             steps = []
             for cell in objective["places"]:
@@ -252,14 +370,97 @@ def plan(p, data, text):
     enemies = list(
         dict.fromkeys(int(x or y) for x, y in ENEMY.findall(words) if len(x or y) <= 8)
     )
+    if (
+        not enemies
+        and STAT.search(words)
+        and not data.get("matches")
+        and not WRITE.search(words)
+    ):
+        records = [
+            i
+            for i, row in enumerate(p.db.get("Enemies", []))
+            if row
+            and len(fold(row.get("name", ""))) >= 2
+            and fold(row["name"]) in words
+        ]
+        if len(records) == 1:
+            enemies = records
+    # A quoted, explicitly rejected command can identify the subject of a
+    # subsequent read. Never take a value, requested field or edit from it.
+    if (
+        not enemies
+        and readonly
+        and data.get("prohibitChanges")
+        and not data.get("matches")
+        and STAT.search(words)
+        and not WRITE.search(words)
+        and re.search("当前|现在|原本|现有|目前|current", words)
+        and not re.search("角色|职业|主角|队友|玩家|其他|另一个|actor|class", words)
+    ):
+        quoted = list(QUOTES.finditer(original_text))
+        if len(quoted) == 1 and re.search(
+            r"(?:不(?:要|用|允许)|禁止|别|勿|不要实际|先不)(?:执行|应用|运行)\s*[:：]?\s*$|(?:do not|don't) (?:execute|apply)\s*$",
+            original_text[: quoted[0].start()],
+            re.I,
+        ):
+            ids = {
+                int(x or y)
+                for x, y in ENEMY.findall(fold(quoted[0][0]))
+                if len(x or y) <= 8
+            }
+            if len(ids) == 1:
+                key = next(iter(ids))
+                table = p.db.get("Enemies", [])
+                if 0 < key < len(table) and table[key]:
+                    data["quotedReadTarget"] = key
+                    enemies = [key]
     if enemies and STAT.search(words) and not battle_args(words):
+        # A complete if/else instruction with matching threshold and value
+        # has the same postcondition as a floor or ceiling.
+        cond = re.fullmatch(
+            r"(?:请)?(?:先)?(?:看|查|核实)?\s*(敌人\s*\d+)\s*的?\s*([a-z一-龥]{1,5})\s*,?\s*(?:若|如果)(不足|低于|超过|高于)\s*(\d+)\s*就(?:调到|改成|改为|设为)\s*\4\s*,(?:足够|否则|其他情况)(?:则|就)?(?:别动|不改|保持不变|不要改)[。.]?",
+            words,
+        )
+        if (
+            cond
+            and not data.get("prohibitChanges")
+            and text == data.get("withoutIntro", original_text)
+            and STAT.fullmatch(cond[2])
+            and not re.search("只读|不要执行|仅查询|假设", words)
+        ):
+            words = (
+                cond[1]
+                + "的"
+                + cond[2]
+                + ("至少为" if cond[3] in ("不足", "低于") else "至多为")
+                + cond[4]
+            )
+            data["readOnly"] = readonly = False
+        elif re.search(
+            r"(?:若|假如|如果|否则|才(?:调|改|设)|\bif\b)", words
+        ) and WRITE.search(words):
+            # An unresolved predicate cannot authorize an unconditional patch.
+            readonly = True
         try:
             contract = None if readonly else enemy_contract(p, words)
         except Unresolved as exc:
             data["unresolvedStep"] = str(exc)
+            if re.search("点数|百分比|增减|具体数值", str(exc)):
+                field = STAT.search(words)[1]
+                amount = re.search(
+                    r"(?<![\d.])\d{1,8}(?![\d.])", words[STAT.search(words).end() :]
+                )
+                if amount and re.search("点数说明", str(exc)):
+                    data["clarification"] = (
+                        f"敌人 {enemies[0]} 的 {field} 要调整 {amount[0]} 点，还是 {amount[0]}%？"
+                    )
+                else:
+                    data["clarification"] = (
+                        f"敌人 {enemies[0]} 的 {field} 要改到多少，或增减多少点、百分之几？"
+                    )
             return [], True
         if contract:
-            if any(
+            if "enemies" in data.get("preserveFields", []) or any(
                 "stat:" + str(i) in data.get("preserveFields", []) and old != new
                 for i, (old, new) in enumerate(
                     zip(contract["prior"], contract["args"]["params"])
@@ -325,7 +526,24 @@ def plan(p, data, text):
             if REVISIT.search(q) and ("event" in kinds) and not (edit and not verify):
                 add("explore_event", args, verify=verify)
             if "transfer" in kinds:
-                add("inspect_map", args, verify=verify or bool(dest), transfer=True)
+                # A diagnostic question is answered by an invalid landing too.
+                # Explicit acceptance gates and requested edits still require success.
+                diagnostic = (
+                    readonly
+                    and not dest
+                    and re.search(
+                        r"能否|是否|有无|能不能|有没有|吗[?？。 ]*$|[?？]$", q
+                    )
+                    and not re.search(
+                        r"验收|验证|必须|务必|确保|不得|才算|verify|validate", words
+                    )
+                )
+                add(
+                    "inspect_map",
+                    args,
+                    verify=bool(dest) or (verify and not diagnostic),
+                    transfer=True,
+                )
             elif "dialogue" in kinds and not edit:
                 add("inspect_map", args, verify=verify)
             if (
@@ -381,16 +599,24 @@ def plan(p, data, text):
             for r in rows
             if r["tool"] in ("revise_event", "draft_foe", "revise_dialogue")
         ]
-        if not controlled or (
-            "transfer" in data["preserveFields"]
-            and not any(r["tool"] == "revise_event" for r in controlled)
+        if "preserveLanding" in data["preserveFields"] and any(
+            r["tool"] == "revise_event" for r in controlled
         ):
+            data["unresolvedStep"] = "传送目标既要保留又要修改，请确认。"
+            return [], True
+        if not controlled:
             return [
                 r
                 for r in rows
                 if r["tool"]
                 not in ("revise_event", "draft_foe", "revise_dialogue", "draft_event")
             ], True
+    if (
+        rows
+        and all(r["tool"] == "battle_trials" for r in rows)
+        and not WRITE.search(words)
+    ):
+        readonly = True
     if readonly:
         rows = [
             r
@@ -413,7 +639,12 @@ def edit_guard(data, rows, name, a):
         and not data.get("partial"),
         "目标不完整，请先核对地图和事件编号。",
     )
-    if data.get("preserveFields"):
+    preserving_quest = (
+        name == "draft_quest"
+        and (data.get("quest") or {}).get("keepLinks")
+        and data.get("preserveFields") == ["preserveLanding"]
+    )
+    if data.get("preserveFields") and not preserving_quest:
         check(
             any(r["tool"] == name and r["args"] == a for r in rows),
             "保留项受保护，只能执行已经确认的修改。",

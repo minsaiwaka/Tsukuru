@@ -334,12 +334,14 @@ class Shell:
         self.prompt.textChanged.connect(self.resize_prompt)
         self.use_model = button("chip", "", self.mode_menu)
         self.use_model.setMaximumWidth(170)
+        self.read_only = QAction(self)
+        self.read_only.setCheckable(True)
         self.allow = QAction(self)
         self.allow.setCheckable(True)
         self.plugins = QAction(self)
         self.plugins.setCheckable(True)
         self.access = button("shield", "标准权限", self.access_menu)
-        for action in (self.allow, self.plugins):
+        for action in (self.read_only, self.allow, self.plugins):
             action.toggled.connect(self.show_access)
         self.send_btn = button("arrow", "", self.submit_prompt, "send", 21, "Enter")
         self.send_btn.setFixedSize(36, 36)
@@ -362,6 +364,12 @@ class Shell:
         self.composer.layout().setContentsMargins(16, 15, 16, 13)
         shadow(self.composer, 21, 18)
         self.resume = btn("恢复任务", lambda: self.send(resume=True), "go")
+        self.pause_export = btn(
+            "导出任务摘要",
+            lambda: self.action(
+                "paused_report", self.export_paused, id=self.pause["id"]
+            ),
+        )
         self.abandon = btn(
             "放弃任务", lambda: self.action("abandon", id=self.pause["id"])
         )
@@ -370,7 +378,9 @@ class Shell:
             btn("停止", lambda: self.control("stop"), "flat"),
         )
         self.cancelbar.hide()
-        self.recovery = row(None, self.resume, self.abandon, self.cancelbar)
+        self.recovery = row(
+            None, self.resume, self.pause_export, self.abandon, self.cancelbar
+        )
         self.recovery.hide()
         self.quick = row(
             None,
@@ -638,7 +648,9 @@ class Shell:
             (self.L("示例工程", "Demo project"), lambda: self.action("open", root="")),
             (self.L("草稿与备份", "Drafts & backups"), lambda: self.goto(5)),
         ]
-        if not self.e.project.demo:
+        if not self.e.project.demo and self.e.project.version == "MV":
+            opts.append((self.L("逐帧检查", "Frame review"), self.capture_walk))
+        if not self.e.project.demo and self.e.project.version != "VX":
             opts.append(
                 (self.L("打开编辑器", "Open in editor"), lambda: self.action("editor"))
             )
@@ -664,13 +676,18 @@ class Shell:
         )
 
     def access_menu(self):
+        self.read_only.setText(self.L("只读", "Read only"))
         self.allow.setText(self.L("允许副本试玩", "Allow playtests"))
         self.plugins.setText(self.L("允许插件修改", "Allow plugin changes"))
-        self.menu(self.access, [self.allow, self.plugins])
+        self.menu(self.access, [self.read_only, self.allow, self.plugins])
 
     def show_access(self):
+        for item in (self.allow, self.plugins):
+            item.setEnabled(not self.read_only.isChecked())
         self.access.setText(
-            self.L("自定义权限", "Custom")
+            self.L("只读", "Read only")
+            if self.read_only.isChecked()
+            else self.L("自定义权限", "Custom")
             if self.allow.isChecked() or self.plugins.isChecked()
             else self.L("标准权限", "Standard")
         )

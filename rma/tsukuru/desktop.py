@@ -95,7 +95,7 @@ def pick(w):
         w,
         w.translated("打开工程"),
         "",
-        "RPG Maker (*.rpgproject *.rmmzproject *.rvproj2 *.rxproj)",
+        "RPG Maker (*.rpgproject *.rmmzproject *.rvproj2 *.rvproj *.rxproj)",
     )[0]
 
 
@@ -291,7 +291,28 @@ class Window(Conversation, Shell, QWidget):
             **args,
         )
 
+    def restricted_mode(self):
+        if self.read_only.isChecked() or self.e.project.version == "VX":
+            self.info(self.L("当前工程为只读模式。", "This project is read-only."))
+            return True
+        return False
+
     def action(self, op, done=None, **args):
+        if (
+            op
+            in {
+                "apply",
+                "batch",
+                "manual",
+                "restore_backup",
+                "retarget",
+                "undo",
+                "discard",
+                "export",
+            }
+            and self.restricted_mode()
+        ):
+            return
         self.launch(self.ws.handle(op, self.payload(**args)), done)
 
     def lock(self):
@@ -351,6 +372,9 @@ class Window(Conversation, Shell, QWidget):
         self.launch(task(), self.show_report)
 
     def retarget(self, rev, **args):
+        if self.restricted_mode():
+            return
+
         async def task():
             await self.ws.handle("retarget", self.payload(rev=rev, **args))
             return await self.ws.call("transfers")
@@ -365,6 +389,70 @@ class Window(Conversation, Shell, QWidget):
 
         self.launch(task(), done)
 
+    def capture_walk(self):
+        if self.restricted_mode():
+            return
+        p = self.e.project
+        options = [
+            self.L("下", "Down"),
+            self.L("左", "Left"),
+            self.L("右", "Right"),
+            self.L("上", "Up"),
+        ]
+        name, ok = QInputDialog.getItem(
+            self,
+            self.L("逐帧检查", "Frame review"),
+            self.L("开局移动方向", "First step"),
+            options,
+            0,
+            False,
+        )
+        if not ok or not ask(
+            self,
+            self.L(
+                "在临时副本运行游戏及插件并采集 24 帧？",
+                "Run this game and its plugins in a copy and capture 24 frames?",
+            ),
+        ):
+            return
+        self.launch(
+            self.e.player.capture_walk(p, [2, 4, 6, 8][options.index(name)]),
+            self.review_walk,
+        )
+
+    def review_walk(self, data):
+        from PySide6.QtWidgets import QSlider
+        from PySide6.QtGui import QPixmap
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.L("逐帧检查", "Frame review"))
+        layout = QVBoxLayout(dialog)
+        image, details = QLabel(), QLabel()
+        image.setAlignment(Qt.AlignCenter)
+        slider = QSlider(Qt.Horizontal)
+        frames = data["frames"]
+        slider.setRange(0, len(frames) - 1)
+
+        def display(i):
+            f = frames[i]
+            pix = QPixmap()
+            if pix.loadFromData(f["image"], "PNG"):
+                image.setPixmap(
+                    pix.scaled(512, 448, Qt.KeepAspectRatio, Qt.FastTransformation)
+                )
+            details.setText(
+                f"{i + 1} / {len(frames)}     M{data['map']}  ({f['mapX']:.2f}, {f['mapY']:.2f})    "
+                + self.L("动作帧", "Pose")
+                + f" {f['pattern'] + 1}    Y {f['y']}"
+            )
+
+        slider.valueChanged.connect(display)
+        layout.addWidget(image)
+        layout.addWidget(details)
+        layout.addWidget(slider)
+        display(0)
+        dialog.exec()
+
     def run_check(self):
         op = self.op.currentData()
         mid = self.maps.currentData()
@@ -376,7 +464,13 @@ class Window(Conversation, Shell, QWidget):
                 return
             args["eventId"] = eid
         if op == "live":
-            if self.e.project.demo or self.e.project.version == "MZ":
+            if self.restricted_mode():
+                return
+            if self.e.project.demo or self.e.project.version not in (
+                "MV",
+                "XP",
+                "VXAce",
+            ):
                 self.info("请选择 MV、XP 或 VX Ace 本地工程。")
                 return
             if ask(
@@ -387,6 +481,8 @@ class Window(Conversation, Shell, QWidget):
             self.inspect(op, args)
 
     def multi(self):
+        if self.restricted_mode():
+            return
         if self.e.project.demo or self.e.project.version != "MV":
             self.info("多路线试玩需要本机 MV 工程。")
             return
@@ -488,21 +584,36 @@ class Window(Conversation, Shell, QWidget):
             self.canvas.update()
 
     def export(self):
-        if self.last is not None and (
-            f := QFileDialog.getSaveFileName(
-                self,
-                self.L("导出检查结果", "Export results"),
-                "report.json",
-                "JSON (*.json)",
-            )[0]
-        ):
-            try:
-                Path(f).write_text(
-                    json.dumps(self.last, indent=2, ensure_ascii=False), "utf8"
+        if self.last is not None:
+            self.save_report(
+                self.last, self.L("导出检查结果", "Export results"), "report.json"
+            )
+
+    def export_paused(self, data):
+        self.save_report(
+            data, self.L("导出任务摘要", "Export task summary"), "task.json"
+        )
+
+    def save_report(self, data, title, name):
+        from .safety import public_report
+        from .store import atomic
+
+        f = QFileDialog.getSaveFileName(self, title, name, "JSON (*.json)")[0]
+        if not f:
+            return
+        try:
+            safe = public_report(data, self.ws.root or "")
+            atomic(
+                Path(f), json.dumps(safe, indent=2, ensure_ascii=False).encode("utf8")
+            )
+            self.info(f)
+        except (OSError, TypeError, ValueError):
+            self.info(
+                self.L(
+                    "导出失败，请检查目标位置。",
+                    "Export failed. Check the destination.",
                 )
-                self.info(f)
-            except OSError as err:
-                self.info(err)
+            )
 
     def to_chat(self):
         if self.last is None:
@@ -542,8 +653,10 @@ class Window(Conversation, Shell, QWidget):
             self.goto(8)
             self.info("请先保存模型设置。")
             return
-        if self.allow.isChecked() and not ask(
-            self, "允许在副本中启动当前工程及其插件？"
+        if (
+            not self.read_only.isChecked()
+            and self.allow.isChecked()
+            and not ask(self, "允许在副本中启动当前工程及其插件？")
         ):
             return
         body = self.payload(
@@ -558,8 +671,9 @@ class Window(Conversation, Shell, QWidget):
             else self.prompt.toPlainText(),
             continueStage=stage,
             resume=self.pause["id"] if resume else "",
-            allowPlay=self.allow.isChecked(),
-            allowPlugin=self.plugins.isChecked(),
+            readOnly=self.read_only.isChecked(),
+            allowPlay=self.allow.isChecked() and not self.read_only.isChecked(),
+            allowPlugin=self.plugins.isChecked() and not self.read_only.isChecked(),
             planRevision=self.data["production"]["revision"],
         )
         self.goto(1)
@@ -856,6 +970,32 @@ class Window(Conversation, Shell, QWidget):
         )
         return tabs
 
+    def confirm_move(self, sid):
+        source = getattr(self.ws, "move_source", None)
+        if (
+            not source
+            or self.ws.sid != sid
+            or not self.isVisible()
+            or self.busy
+            or self.ws.agent
+        ):
+            return
+        msg = self.L(
+            "原目录已不可用。将原工程的设定与笔记复制到当前工程？",
+            "The previous folder is unavailable. Copy its project facts and notes here?",
+        )
+        decision = QMessageBox.question(
+            self,
+            "Tsukuru",
+            msg + "\n\n" + source + "\n→ " + self.ws.root,
+            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
+            QMessageBox.Cancel,
+        )
+        if decision != QMessageBox.Cancel and self.ws.sid == sid:
+            self.action(
+                "resolve_move", source=source, confirm=decision == QMessageBox.Yes
+            )
+
     def open_library(self):
         self.memory_tabs.setCurrentWidget(self.lore)
         self.goto(4)
@@ -977,11 +1117,10 @@ class Window(Conversation, Shell, QWidget):
             row(
                 btn(
                     "读取备份",
-                    lambda: self.action(
-                        "deliveries", lambda a: fill(self.backups, [(x, x) for x in a])
-                    ),
+                    lambda: self.action("backup_list", lambda a: fill(self.backups, a)),
                 ),
                 (self.backups, 1),
+                btn(self.L("预览恢复", "Preview restore"), self.preview_backup),
                 btn(
                     "导出到本机",
                     lambda: self.action(
@@ -991,11 +1130,85 @@ class Window(Conversation, Shell, QWidget):
             ),
         )
 
+    def preview_backup(self):
+        from PySide6.QtWidgets import (
+            QDialog,
+            QDialogButtonBox,
+            QVBoxLayout,
+            QPlainTextEdit,
+        )
+
+        folder = self.backups.currentData()
+        sid = self.ws.sid
+
+        def show(report):
+            self.changes.setPlainText(report["diff"])
+
+            def confirm():
+                if self.ws.sid != sid:
+                    return
+                if not ask(
+                    self,
+                    self.L(
+                        "备份当前文件并恢复以下内容？",
+                        "Back up current files and restore?",
+                    )
+                    + "\n"
+                    + "\n".join(report["files"]),
+                ):
+                    return
+                for name in report["conflicts"]:
+                    if not ask(
+                        self,
+                        self.L(
+                            "文件已有其他修改，仍要覆盖？",
+                            "File changed externally. Overwrite?",
+                        )
+                        + "\n"
+                        + name,
+                    ):
+                        return
+                self.action(
+                    "restore_backup",
+                    folder=folder,
+                    token=report["token"],
+                    confirm=True,
+                    intent="restore-reviewed-backup",
+                )
+
+            from PySide6.QtCore import QTimer
+
+            dialog = QDialog(self)
+            dialog.setWindowTitle(self.L("恢复差异", "Restore preview"))
+            dialog.resize(800, 540)
+            layout = QVBoxLayout(dialog)
+            preview = QPlainTextEdit(report["diff"])
+            preview.setReadOnly(True)
+            layout.addWidget(preview)
+            buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            if dialog.exec():
+                QTimer.singleShot(0, confirm)
+
+        self.action("preview_backup", show, folder=folder)
+
     def discard(self):
         if ask(self, "放弃当前会话中的所有未写入修改？"):
             self.action("discard")
 
     def apply(self):
+        if self.restricted_mode():
+            return
+        if self.e.project.version in ("XP", "VX"):
+            self.info(
+                self.L(
+                    "当前引擎未启用原件写入。",
+                    "Writing to the original project is disabled for this engine.",
+                )
+            )
+            return
         if ask(
             self,
             self.L(
@@ -1104,6 +1317,8 @@ class Window(Conversation, Shell, QWidget):
         self.lang = choose(
             {"zh-CN": "简体中文", "en": "English", "ja": "日本語", "ko": "한국어"}
         )
+        self.request_budget = spin(36, 1, 36)
+        self.time_budget = spin(15, 1, 60)
         self.plain = QCheckBox("仅对话")
         self.keep = QCheckBox("加密保存模型配置")
         self.emburl = line("笔记向量检索接口 URL（选填）")
@@ -1115,6 +1330,13 @@ class Window(Conversation, Shell, QWidget):
             self.endpoint,
             self.key,
             row(self.plain, self.keep, None, label("回复语言"), self.lang),
+            row(
+                label(self.L("单次请求上限", "Request limit")),
+                self.request_budget,
+                label(self.L("时限（分钟）", "Minutes")),
+                self.time_budget,
+                None,
+            ),
             label("笔记检索", "strong"),
             self.emburl,
             row(self.embmodel, self.embkey),
@@ -1126,7 +1348,9 @@ class Window(Conversation, Shell, QWidget):
     def switch_api(self):
         url = ENDPOINTS[self.provider.currentData()][1]
         self.endpoint.setText(url)
-        self.endpoint.setReadOnly(bool(url))
+        self.endpoint.setReadOnly(
+            bool(url) and self.provider.currentData() != "llamacpp"
+        )
         self.key.clear()
         self.model.clear()
 
@@ -1143,6 +1367,8 @@ class Window(Conversation, Shell, QWidget):
             self.endpoint.setText(c.get("endpoint", ""))
         self.key.setText(c.get("key", ""))
         self.model.setText(c.get("model", ""))
+        self.request_budget.setValue(c.get("requestLimit", 36))
+        self.time_budget.setValue(c.get("timeLimit", 900) // 60)
         self.plain.setChecked(bool(c.get("plain")))
         self.keep.setChecked(bool(c))
         self.lang.setCurrentIndex(max(0, self.lang.findData(self.ws.language)))
@@ -1158,6 +1384,8 @@ class Window(Conversation, Shell, QWidget):
             model=self.model.text().strip(),
             endpoint=self.endpoint.text().strip(),
             plain=self.plain.isChecked(),
+            requestLimit=self.request_budget.value(),
+            timeLimit=self.time_budget.value() * 60,
             key=self.key.text().strip(),
         )
         em = dict(
@@ -1185,6 +1413,8 @@ class Window(Conversation, Shell, QWidget):
         p = self.e.project
         info = d["info"]
         session = d["sid"] != prev.get("sid")
+        if session and getattr(self.ws, "move_source", None):
+            QTimer.singleShot(0, lambda: self.confirm_move(d["sid"]))
         if session or d["focus"] != prev.get("focus"):
             self.selection = None
         if session:
@@ -1252,7 +1482,9 @@ class Window(Conversation, Shell, QWidget):
                 self.topics,
                 [
                     (k, v["summary"])
-                    for k, v in resource("resources/handbook.json")[p.version].items()
+                    for k, v in resource("resources/handbook.json")
+                    .get(p.version, {})
+                    .items()
                 ],
             )
             self.guide()
@@ -1262,6 +1494,7 @@ class Window(Conversation, Shell, QWidget):
             )
         self.pause = self.ws.paused.get(self.ws.sid)
         self.resume.setVisible(bool(self.pause))
+        self.pause_export.setVisible(bool(self.pause))
         self.abandon.setVisible(bool(self.pause))
         self.show_history(d["history"])
         self.sync_shell(d)

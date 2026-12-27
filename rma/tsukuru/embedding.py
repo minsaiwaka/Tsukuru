@@ -9,7 +9,7 @@ from .memory import hybrid_notes
 from .store import check, dump, sha
 
 
-async def query(store, book, q):
+async def query(store, book, q, documents=None):
     config = store.get("embedding", {})
     url = config["endpoint"]
     model = config["model"]
@@ -26,10 +26,12 @@ async def query(store, book, q):
         ),
         "请核对向量服务地址。",
     )
-    key = "vector-" + sha(dump([book.key, url, model]))
+    key = "vector-" + sha(dump([book.key, url, model, documents is not None]))
     cache = store.get(key, {})
     chunks = []
-    for name, record in book.data["notes"].items():
+    for name, record in (
+        book.data["notes"] if documents is None else documents
+    ).items():
         body = record["text"]
         for idx in range(0, len(body), 750):
             excerpt = body[idx : idx + 900]
@@ -47,6 +49,9 @@ async def query(store, book, q):
         headers["Authorization"] = "Bearer " + config["key"]
     pending = {r["id"]: r["text"] for r in chunks if r["id"] not in cache}
     pending["query"] = q
+    from .safety import scrub
+
+    pending = scrub(pending, config.get("key", ""))
     try:
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=35)

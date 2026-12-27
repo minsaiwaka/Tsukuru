@@ -35,7 +35,7 @@ PATTERNS = {
     "route": r"多少\s*(?:格|步)|几格|步数|最短路|最短距离|几个格子|多长的路|走几步|怎么走|怎么去|能到|到达|走到|通往|寻路|路径|路线|路程|多远|几步|怎么过去|走不|可达|动线|路途|脚程|route|path|reach|walk|get to|distance|steps?\b",
     "dialogue": SPEECH
     + r"|原话|原文|说的话|发言|说话|对白|台词|对话|说什么|说了|说[「“\"]|文本|剧情|dialog|speech|says?|lines?|text",
-    "transfer": r"送去|送到|传送|场所移动|转移玩家|落点|回程|出口|入口|去不了|门往|teleport|transfer|landing|exits?|door",
+    "transfer": r"带我去|通向|送去|送到|传到|传送|落在地图|目标图|指向|送人的地方|场所移动|转移玩家|落点|回程|出口|入口|去不了|门往|teleport|transfer|landing|exits?|door",
     "event": r"事件|奖励|重复|分支|选项|回访|开关|变量|金币|扣款|卡死|触发|再聊|再对话|npc|event|reward|repeat|switch|variable|branch|gold|choice",
     "map": r"地图|图块|图层|地形|区域|通行|构图|map|tile|layer|terrain",
     "quest": r"支线|任务链|委托|剧情任务|交付任务|quest",

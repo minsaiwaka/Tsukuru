@@ -137,11 +137,20 @@ LIVE = {
 
 
 def blueprint(version, language, *, live=False, demo=False):
-    legacy = version in ("XP", "VXAce")
+    legacy = version in ("XP", "VX", "VXAce")
     index = {"zh-CN": 2, "en": 3, "ja": 4, "ko": 5}.get(language, 3)
     steps = list(STAGES)
     if legacy:
         steps = [LEGACY[0], *steps[2:6], LEGACY[1], *steps[-2:]]
-    if live and not demo and version != "MZ":
+    if version == "VX":
+        steps = [
+            r
+            for r in steps
+            if not any(
+                name.startswith(("draft_", "revise_", "stage_"))
+                for name in r[1].split()
+            )
+        ]
+    if live and not demo and version not in ("MZ", "VX"):
         steps.insert(-1, LIVE["RGSS" if legacy else "MV"])
     return [{"title": row[index], "requires": row[1].split()} for row in steps]

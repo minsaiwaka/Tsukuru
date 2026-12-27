@@ -218,6 +218,24 @@ class Store:
         (base() / "remember.bin").unlink(missing_ok=True)
         return recovery
 
+    def checkpoint(self):
+        """Preserve the previous encrypted store before first use by 1.x."""
+        if self.get("upgrade-v1"):
+            return
+        folder = child(self.root, "rollback/pre-1")
+        inventory = {}
+        # The envelope remains in place. Keep encrypted blobs under their
+        # original relative names so the existing account can read them.
+        for file in sorted(self.work.glob("*.json")):
+            name = file.relative_to(self.root).as_posix()
+            data = child(self.root, name).read_bytes()
+            dec(self.key, self.uid + "/" + name, data)
+            target = child(folder, name)
+            atomic(target, data)
+            check(sha(target.read_bytes()) == sha(data), "迁移前备份核对失败。")
+            inventory[name] = sha(data)
+        self.save("upgrade-v1", dict(at=now(), files=inventory))
+
     def keypath(self, key):
         check(re.fullmatch(r"[A-Za-z0-9_-]+", key), "无效的记录名。")
         return "work/" + key + ".json"
