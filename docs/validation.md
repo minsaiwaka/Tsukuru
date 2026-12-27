@@ -1,3 +1,48 @@
+# Tsukuru 0.11.0 验证记录
+
+[使用手册](guide.zh-CN.md) · [User guide](guide.md) · [测试代码](../rma/test)
+
+## 传送与草稿
+
+Windows x64、CPython 3.12。60 项自动化测试通过。示例工程、临时 MV/MZ 数据和 VX Ace 样例副本用于检查不同的读写路径。
+
+| 场景 | 实测 |
+| --- | --- |
+| 《雾镇手记》初始检查 | 旧路标 M001 E002 P1 L1 指向缺失的地图 9。地图 2 无固定路径到达 |
+| 将旧路标改到地图 2 的 (8, 8) | 错误从 1 降为 0。地图 2 提示无固定回程 |
+| 手工草稿 | 临时 MV 工程在确认写入前保持原文件不变。重开、二次修改、撤销、差异、写入和备份回读通过 |
+| 外部改动与保存失败 | 过期请求被拒绝，冲突记录保留。模拟保存失败后工程版本和草稿列表不变 |
+| 连接与通行 | 覆盖公共事件嵌套调用和循环、未调用的公共事件、条件页、变量目标、单向传送、水平循环、占位、未知图块、孤立落点和 40 条分页 |
+| MCP | 示例列出 67 个不同工具。调用 `review_transfers`、`revise_event` 并复查，结果与桌面一致 |
+| MZ | 临时 JSON 工程修改固定传送，写入并重读后得到 1 个可通行落点和 1 项无固定回程提示 |
+| VX Ace | 取本机 vxaceb、vxacemeadow、vxaceui 三套样例的数据副本，添加传送后重读，再将 (2, 2) 改到 (4, 5)。三次编码和重读均匹配 |
+
+## MV 实机往返
+
+[测试脚本](../rma/test/mv_transfers.py)使用本机 RPG Maker MV 1.6.1 模板建立两张空白地图。第 1 张地图包含 150 个无生效页的事件，传送门排在第 151 位。修正传送门并添加回程后，副本从新游戏开始。每一步在玩家恢复操作时核对位置。
+
+| 预期 | 实机回读 | 判定 |
+| --- | --- | --- |
+| M2 (4, 5) → M1 (8, 6) | M2 (4, 5) → M1 (8, 6) | 通过 |
+| M2 (4, 6) | M2 (4, 5) | 拒绝 |
+| M1 (4, 5) | M2 (4, 5) | 拒绝 |
+
+MV 金币测试分别读到 15 G、30 G，要求 999 G 时两次均被拒绝。变量 300、301 的四组正反判断全部符合预期。
+
+## 桌面与回归
+
+- Windows x64 单文件版在 PATH 仅含系统目录的环境中完成自检。覆盖登录、示例、路线、战斗、设置、双语切换、筛选、落点选择、加入草稿、复检和撤销。[英文界面](transfers.png) · [中文小窗口](transfers-zh.png)
+- 固定模型输出的验收与记忆测试 11/11、地图检查 12/12 符合预期。战斗基准沿用种子 42，500 场获胜 298 场。
+- 地图关系来自固定目标与显式公共事件调用。通行检查使用初始状态。剧情进度、变量落点和插件行为需结合实际试玩。实机验证限于 MV。
+
+## English summary
+
+All 60 automated tests passed. The packaged Windows app completed its desktop self-test. An MV 1.6.1 run used event 151 to travel to map 2 and return to map 1. Two further runs rejected a wrong coordinate and a wrong map. MZ and VX Ace checks covered data round trips. Static links describe possible map connections across event pages.
+
+[Windows 构建与复现](windows.md) · [上一版验证](#tsukuru-0101-验证记录)
+
+---
+
 # Tsukuru 0.10.1 验证记录
 
 [English summary](#english-summary) · [使用手册](guide.zh-CN.md) · [测试代码](../rma/test)

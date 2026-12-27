@@ -11,14 +11,14 @@ DIR = {k: v for k, v in zip((2, 4, 6, 8), DIRS)}
 
 
 class Grid:
-    def __init__(self, p, mid, state=None):
+    def __init__(self, p, mid, state=None, *, sparse=False):
         m = p.design(mid, state)
         self.m = m
         self.mid = mid
         self.w = m["width"]
         self.h = m["height"]
         self.size = self.w * self.h
-        self.mask, self.busy = layer_review(m, {"_grid": True})
+        self.mask, self.busy = layer_review(m, {"_grid": "sparse" if sparse else True})
         self.transfers = {}
         self.hazards = set()
         for e in m["events"]:
@@ -30,8 +30,15 @@ class Grid:
                 pos = (e["x"], e["y"])
                 if any(c["code"] == 201 for c in cmds):
                     self.hazards.add(pos)
-                    if len(cmds) == 1 and not cmds[0]["parameters"][0]:
-                        self.transfers[pos] = tuple(cmds[0]["parameters"][1:4])
+                    args = cmds[0].get("parameters")
+                    if (
+                        len(cmds) == 1
+                        and isinstance(args, list)
+                        and len(args) >= 4
+                        and all(type(v) is int for v in args[:4])
+                        and args[0] == 0
+                    ):
+                        self.transfers[pos] = tuple(args[1:4])
 
     def index(self, xy):
         return xy[1] * self.w + xy[0]
@@ -145,9 +152,13 @@ def route(p, origin, mid, targets, state=None, avoid=()):
             dest = (k, *q)
             if dest in banned:
                 continue
-            if q in g.hazards and not (k == mid and q in targets):
+            # A touch transfer fires before the player can stand here to
+            # talk to an adjacent NPC. It may itself be the requested event.
+            if q in g.hazards and not (
+                k == mid and q in targets and targets[q][1] == "touch"
+            ):
                 dest = g.transfers.get(q)
-                if not dest or dest[0] not in p.maps:
+                if not dest or dest in banned or dest[0] not in p.maps:
                     continue
                 other = grid(dest[0])
                 if (

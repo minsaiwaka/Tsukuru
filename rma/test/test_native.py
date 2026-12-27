@@ -218,6 +218,50 @@ class DurableTest(unittest.TestCase):
             self.p, dict(operation=op, revision=self.book.data["revision"], **kw)
         )
 
+    def test_transfer_evidence_tracks_new_maps_and_target_files(self):
+        evidence = [receipt("review_transfers", {}, {}, self.p)]
+        record = dict(versions=proof(self.p, evidence))
+        self.assertFalse(changed(self.p, record))
+        data = self.root / "data"
+        (data / "Map003.json").write_text(dump(self.p.map(2)), "utf8")
+        self.assertIn("@maps", changed(Project(self.root), record))
+        self.p.stage(
+            "revise_event",
+            dict(
+                mapId=1,
+                eventId=2,
+                page=1,
+                line=1,
+                type="transfer",
+                toMap=2,
+                toX=4,
+                toY=5,
+            ),
+        )
+        self.assertIn("data/Map001.json", changed(self.p, record))
+
+    def test_mz_transfer_edit_round_trip(self):
+        (self.root / "Game.rpgproject").rename(self.root / "Game.rmmzproject")
+        p = Project(self.root)
+        self.assertEqual(p.version, "MZ")
+        self.assertEqual(tool(p, "review_transfers", {})["errors"], 1)
+        p.stage(
+            "revise_event",
+            dict(
+                mapId=1,
+                eventId=2,
+                page=1,
+                line=1,
+                type="transfer",
+                toMap=2,
+                toX=8,
+                toY=8,
+            ),
+        )
+        p.save(self.store, True)
+        report = tool(Project(self.root), "review_transfers", {})
+        self.assertEqual(report["counts"], {"clear": 1, "no_return": 1})
+
     def test_fact_conflict_history(self):
         self.update("fact", key="门票", value="20", source="策划")
         self.update("propose", key="门票", value="30", source="模型")

@@ -6,6 +6,15 @@
 
 [← Tsukuru](README.md)
 
+## 0.11.0 · Preview
+
+- Open **Project checks → Transfers** to find broken destinations, blocked or occupied tiles, variable transfers and maps without a fixed path in or back. Filter by map, event or ID.
+- Pick a landing tile for a fixed transfer on a map event page. Adding it to the draft preserves facing and fade settings and reruns the check. You can undo the change or reopen the draft.
+- MV route tests now accept `expectedPosition` for map and coordinate checks. Event readback includes entries after the first 150 and retains start records across map loads. Static paths avoid using touch transfers as conversation tiles.
+- Run `--transfers` from the CLI or `review_transfers` in plans, agent tasks and MCP. Fixed a crash when restoring a draft after external changes.
+
+[User guide](docs/guide.md) · [Validation](docs/validation.md)
+
 ## 0.10.1 · Preview
 
 - Restored the conversation workspace, collapsible project map and on-demand check panels. Switch between English and Simplified Chinese from the sidebar.

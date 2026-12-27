@@ -262,7 +262,9 @@ class Project:
                         )
                         for i, c in enumerate(cs, 1)
                         if c["code"] == 201
+                        and isinstance(c.get("parameters"), list)
                         and len(c["parameters"]) >= 4
+                        and all(type(v) is int for v in c["parameters"][:4])
                         and not c["parameters"][0]
                     ],
                 }

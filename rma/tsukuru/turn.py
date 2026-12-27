@@ -212,6 +212,7 @@ class Turn:
                 "project",
                 "search_project",
                 "review_events",
+                "review_transfers",
                 "review_layers",
                 "game_plan",
                 "inspect_map",
@@ -245,7 +246,14 @@ class Turn:
                 )
             ]
             required = (
-                "review_events"
+                "review_transfers"
+                if re.search(r"传送|transfer", j["text"], re.I)
+                and re.search(
+                    r"全工程|所有地图|全地图|project.wide|all maps|all transfers",
+                    j["text"],
+                    re.I,
+                )
+                else "review_events"
                 if re.search(r"事件|传送|event|transfer", j["text"], re.I)
                 else "review_layers"
                 if re.search("图层|地形|通行", j["text"])

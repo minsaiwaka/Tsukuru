@@ -126,7 +126,15 @@ class Workspace:
                 sid = None
                 notice = "旧草稿与当前工程冲突。已打开新会话，旧记录保留。"
                 changes = [
-                    f"{e['file']} · {e.get('name', '')} · {e.get('summary', '')}"
+                    " · ".join(
+                        filter(
+                            None,
+                            [
+                                ", ".join(e.get("files", [])) or e.get("file", ""),
+                                e.get("summary") or e.get("name", ""),
+                            ],
+                        )
+                    )
                     for e in data.get("drafts") or []
                 ]
                 messages.append(
@@ -154,20 +162,25 @@ class Workspace:
             self.meta["native"]["favorites"] = paths[:10]
             await self.save("local-projects", paths[:10])
 
-    async def record(self, *, commit=False, messages=None, log=None):
+    async def record(self, *, operation="record", messages=None, log=None):
         messages = self.messages if messages is None else messages
         log = self.log if log is None else log
         data = await self.call(
-            "commit" if commit else "record", sid=self.sid, messages=messages, log=log
+            operation,
+            sid=self.sid,
+            messages=messages,
+            log=log,
         )
         self.messages = messages
         self.log = log
-        if commit:
+        if operation in ("commit", "retarget"):
             self.project = data["project"]
         self.tasks = data["tasks"] + [t for t in self.tasks if t["sid"] != self.sid]
         title = next(
             (m["content"][:48] for m in reversed(messages) if m["role"] == "user"),
-            "新对话",
+            self.info["pending"][0]["summary"][:48]
+            if self.info["pending"]
+            else "新对话",
         )
         item = {
             "sid": self.sid,
@@ -309,7 +322,9 @@ class Workspace:
             auto = False
             self.grant = None
         await self.record(
-            commit=True, messages=self.messages + outcome["pair"], log=outcome["log"]
+            operation="commit",
+            messages=self.messages + outcome["pair"],
+            log=outcome["log"],
         )
         last = self.messages[-1]
         if auto and last.get("changes"):
@@ -430,6 +445,7 @@ class Workspace:
             return {"ok": True}
         check(not self.agent, "当前任务尚未结束。")
         if self.sid in self.paused and op in (
+            "retarget",
             "undo",
             "apply",
             "discard",
@@ -454,6 +470,7 @@ class Workspace:
             "cell",
             "apply",
             "export",
+            "retarget",
             "undo",
             "local",
         ):
@@ -561,6 +578,13 @@ class Workspace:
             self.project["focus"] = b["mapId"]
         elif op == "clear":
             await self.load(root=self.root)
+        elif op == "retarget":
+            keys = ("mapId", "eventId", "page", "line", "toMap", "toX", "toY")
+            check(all(k in b for k in keys), "请选择传送指令和目标位置。")
+            args = {k: b[k] for k in keys}
+            args["type"] = "transfer"
+            entry = dict(taskId=uid(), name="revise_event", args=args)
+            await self.record(operation="retarget", log=[*self.log, entry])
         elif op == "undo":
             check(self.log, "没有可撤销的草稿。")
             task = self.log[-1]["taskId"]

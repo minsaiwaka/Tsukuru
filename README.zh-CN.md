@@ -8,10 +8,10 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>RPG Maker 游戏设计与制作助手</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.10.1/Tsukuru-0.10.1-windows-x64.exe">下载 Windows x64 版</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.10.1">v0.10.1 Preview</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe">下载 Windows x64 版</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.0">v0.11.0 Preview</a> &nbsp;·&nbsp;
   <a href="CHANGELOG.zh-CN.md">更新日志</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.10.1/Tsukuru-0.10.1-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe.sha256">SHA-256</a>
 </p>
 
 从一条支线开始。让 Tsukuru 检查玩家能否走到任务点，推演事件分支，再把修改整理成可逐项核对的草稿。
@@ -25,10 +25,10 @@
 | 操作 | 示例结果 |
 | --- | --- |
 | 工程 → 报刊亭 | 从出生点到交互位置有三条路线，最短六步。 |
-| 工程检查 → 事件 | 旧路标的传送目标是不存在的 9 号地图。 |
+| 工程检查 → 传送 | 选中旧路标，将不存在的 9 号地图改为诊所大厅，点选 (8, 8) 并加入草稿。复检会提示缺少固定回程。 |
 | 制作 → 战斗与经济 | 5 级学徒对雾林守卫，随机种子 42，模拟 500 场，获胜 298 场。 |
 
-[查看交互路线](docs/route.png) · [查看战斗结果](docs/battle.png)
+[查看传送检查](docs/transfers-zh.png) · [查看交互路线](docs/route.png) · [查看战斗结果](docs/battle.png)
 
 ## 打开自己的工程
 

@@ -19,7 +19,7 @@
  SceneManager.catchException=function(e){error=String(e.stack||e).slice(0,600);originalCatch.apply(this,arguments)};
  var publishFailures=0,seen='',eventPages={},result='ready';
  // Observe actual calls. Never read event text, formulas or plugin arguments.
- var trace=[],seq=0;
+ var trace=[],starts=[],seq=0;
  function record(fn,fields){
   var item={seq:++seq,frame:window.Graphics?Graphics.frameCount:0,map:window.$gameMap?$gameMap._mapId:0,fn:fn};
   for(var k in fields)item[k]=fields[k];
@@ -39,7 +39,11 @@
    return r;
   };
  }
- observe('Game_Event','start',function(){return {event:this._eventId,page:this._pageIndex+1,trigger:this._trigger}},function(row){row.started=!!this._starting});
+ observe('Game_Event','start',function(){return {event:this._eventId,page:this._pageIndex+1,trigger:this._trigger}},function(row){
+  row.started=!!this._starting;
+  // Destination setup can evict the source event from the general trace.
+  if(row.started){starts.push(row);if(starts.length>32)starts.shift()}
+ });
  observe('Game_Interpreter','executeCommand',function(){
   var c=this._list&&this._list[this._index];
   if(c&&c.code)return {event:this._eventId,line:this._index+1,code:c.code,depth:this._depth}
@@ -240,7 +244,7 @@
   try{
    var hero=window.$gamePlayer, map=window.$gameMap;
    var scene=SceneManager._scene;
-   var info={engineVersion:Utils.RPGMAKER_VERSION,trace:trace,timestamp:Date.now(),revision:__REV__,copy:active,scene:scene?scene.constructor.name:'Boot',error:error,request:seen,steps:steps,status:result};
+   var info={engineVersion:Utils.RPGMAKER_VERSION,trace:trace,starts:starts,timestamp:Date.now(),revision:__REV__,copy:active,scene:scene?scene.constructor.name:'Boot',error:error,request:seen,steps:steps,status:result};
    info.frame=Graphics.frameCount;info.halted=!!SceneManager._stopped;if(info.halted&&!error)error='Game stopped: '+(Graphics._errorPrinter||{}).innerText;info.realX=hero&&hero._realX;info.controls=!!active;info.cues=cues;info.canMove=idle;
    if(active&&scene){
     if(fs.existsSync(base+'/request.json')){
@@ -259,7 +263,7 @@
    }
    if(hero&&map&&map.mapId()&&window.$dataMap){
     info.mapId=map.mapId(); info.x=hero.x;info.y=hero.y;info.dir=hero.direction();info.moving=hero.isMoving();info.eventRunning=map.isEventRunning();
-    info.events=map.events().slice(0,150).map(function(e){return [e.eventId(),e.x,e.y,e._pageIndex+1]});
+    info.events=map.events().map(function(e){return [e.eventId(),e.x,e.y,e._pageIndex+1]});
     info.switches=[];var arr=$gameSwitches._data||[];
     for(var i=1;i<arr.length;i++){if(arr[i])info.switches.push(i)}
     info.variables={};var vs=$gameVariables._data||[];

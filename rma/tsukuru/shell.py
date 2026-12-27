@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 from . import __version__
 from .catalog import resource
 from .store import ROOT
+from .transfer_panel import TransferPanel
 from .widgets import Canvas, box, btn, choose, describe, label, line, row, viewer
 
 EN = resource("resources/desktop.en.json")
@@ -530,6 +531,7 @@ class Shell:
         self.op.activated.connect(self.clear_report)
         self.events.activated.connect(self.clear_report)
         self.report = viewer()
+        self.transfers = TransferPanel(self)
         self.report.setObjectName("report")
         self.raw = QCheckBox("原始数据")
         self.raw.toggled.connect(self.render_report)
@@ -545,6 +547,7 @@ class Shell:
             ("explore_event", "分支"),
             ("review_layers", "图层"),
             ("route_trials", "路线"),
+            ("review_transfers", "传送"),
             ("map_layout", "构图"),
             ("experience_review", "引导"),
         ]:
@@ -568,6 +571,7 @@ class Shell:
             self.settings,
             self.filterbar,
             (self.report, 1),
+            (self.transfers.body, 1),
             rule(),
             row(
                 btn("导出报告", self.export, "flat"),
@@ -580,6 +584,10 @@ class Shell:
         )
 
     def clear_report(self):
+        self.transfers.body.hide()
+        self.report.show()
+        if self.filterbar.isHidden():
+            self.settings.show()
         self.report.clear()
         self.last = None
         self.canvas.paths = []
@@ -590,7 +598,11 @@ class Shell:
         for k, b in self.tabs.items():
             b.setChecked(k == key)
         self.events.setEnabled(key in ("explore_event", "route_trials", "live"))
-        self.maps.setEnabled(key not in ("audit", "sprites", "plugins"))
+        self.maps.setEnabled(
+            key not in ("audit", "sprites", "plugins", "review_transfers")
+        )
+        if hasattr(self, "overlay_index"):
+            self.arrange()
 
     def open_check(self, key):
         if self.busy:
@@ -860,7 +872,8 @@ class Shell:
         self.use_model.setMaximumWidth(170 if available >= 650 else 140)
         self.project.setMaximumWidth(max(200, available - 175))
         self.shade.setGeometry(self.rect())
-        width, height = {0: (836, 538), 3: (968, 568), 8: (700, 595)}.get(
+        checks = (960, 634) if self.tabs["review_transfers"].isChecked() else (836, 538)
+        width, height = {0: checks, 3: (968, 568), 8: (700, 595)}.get(
             self.overlay_index, (850, 580)
         )
         width = min(width, self.width() - 48)
@@ -952,6 +965,14 @@ class Shell:
     def render_report(self):
         r = self.last
         if r is None:
+            return
+        transfer = isinstance(r, dict) and r.get("scope") == "static_transfers"
+        panel = transfer and not self.raw.isChecked()
+        self.transfers.body.setVisible(panel)
+        self.report.setVisible(not panel)
+        self.settings.setVisible(self.filterbar.isHidden() and not panel)
+        if panel:
+            self.transfers.load(r)
             return
         if self.raw.isChecked():
             self.report.setPlainText(json.dumps(r, indent=2, ensure_ascii=False))

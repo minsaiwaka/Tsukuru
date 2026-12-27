@@ -65,6 +65,7 @@ def proof(p, evidence, goals=()):
             files.update(f for f in p.files if "Tilesets." in f or "System." in f)
         if r["tool"] in (
             "audit",
+            "review_transfers",
             "search_project",
             "references",
             "review_game",
@@ -93,7 +94,10 @@ def proof(p, evidence, goals=()):
                 dump([p.maps, p.db, sorted((k, sha(v)) for k, v in p.assets.items())])
             )
         }
-    return file_versions(p, files)
+    versions = file_versions(p, files)
+    if any(r["tool"] == "review_transfers" and not r.get("error") for r in evidence):
+        versions["@maps"] = sha(dump(sorted(p.maps)))
+    return versions
 
 
 def changed(p, record):
@@ -101,6 +105,8 @@ def changed(p, record):
     if not versions:
         return []
     current = proof(p, []) if "demo" in versions else file_versions(p, versions)
+    if "@maps" in versions:
+        current["@maps"] = sha(dump(sorted(p.maps)))
     return [f for f, v in versions.items() if v != current.get(f)]
 
 

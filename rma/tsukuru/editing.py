@@ -432,9 +432,20 @@ def edit(p, name, a):
             lines[idx:idx] = ins
         elif a.get("type") == "transfer":
             check(
-                c and c["code"] == 201 and c["parameters"][0] == 0, "该行不是固定传送。"
+                c
+                and c["code"] == 201
+                and isinstance(c.get("parameters"), list)
+                and len(c["parameters"]) >= 4
+                and c["parameters"][0] == 0,
+                "该行不是固定传送。",
             )
-            c["parameters"][1:4] = transfer(p, a)["parameters"][1:4]
+            old = c["parameters"][1:4]
+            target = transfer(p, a)["parameters"][1:4]
+            c["parameters"][1:4] = target
+            return (
+                f"M{mid} E{e['id']} P{a.get('page', 1)} L{idx + 1}    "
+                f"M{old[0]} ({old[1]}, {old[2]}) → M{target[0]} ({target[1]}, {target[2]})"
+            )
         else:
             check(
                 c and c["code"] == 401 and c["parameters"][0] == a["oldText"],

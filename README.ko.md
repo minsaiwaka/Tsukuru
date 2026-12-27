@@ -8,10 +8,10 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>RPG Maker 게임 제작 도우미</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.10.1/Tsukuru-0.10.1-windows-x64.exe">Windows x64 다운로드</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.10.1">v0.10.1 Preview</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe">Windows x64 다운로드</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.0">v0.11.0 Preview</a> &nbsp;·&nbsp;
   <a href="CHANGELOG.ko.md">변경 기록</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.10.1/Tsukuru-0.10.1-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe.sha256">SHA-256</a>
 </p>
 
 ![Fogtown Journal](docs/workspace.png)
@@ -19,7 +19,7 @@
 ## 시작하기
 
 1. 로컬 계정을 만들고 복구 코드를 따로 보관하세요. 비밀번호는 15자 이상입니다.
-2. 왼쪽 아래에서 **English**를 선택하고 프로젝트 이름을 눌러 **Demo project**를 여세요. **Project → Newsstand**에서 가판대로 가는 경로를, **Project checks → Events**에서 잘못된 이동 목적지를 확인하세요.
+2. 왼쪽 아래에서 **English**를 선택하고 프로젝트 이름을 눌러 **Demo project**를 여세요. **Project → Newsstand**에서 가판대로 가는 경로를, **[Project checks → Transfers](docs/transfers.png)**에서 Old Signpost의 목적지를 Clinic Lobby의 (8, 8)로 바꾸고 **Add to draft**를 누르면 돌아오는 경로도 확인할 수 있습니다.
 3. **Open project**에서 게임을 여세요. 화면 언어는 영어와 중국어 간체입니다. **Models**에서 응답 언어를 한국어, 영어, 중국어, 일본어 중 하나로 선택하세요.
 
 
@@ -61,6 +61,7 @@ py -3.12 -m venv .venv
 $py = ".\.venv\Scripts\python.exe"
 & $py rma/server.py --demo --audit
 & $py rma/server.py --demo --events 1
+& $py rma/server.py --demo --transfers
 & $py rma/server.py --demo --explore 1 1
 & $py rma/server.py --demo --layout 1
 & $py rma/server.py --demo --alternatives 1 1

@@ -8,10 +8,10 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>RPG Maker のゲーム制作アシスタント</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.10.1/Tsukuru-0.10.1-windows-x64.exe">Windows x64 版をダウンロード</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.10.1">v0.10.1 Preview</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe">Windows x64 版をダウンロード</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.0">v0.11.0 Preview</a> &nbsp;·&nbsp;
   <a href="CHANGELOG.ja.md">変更履歴</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.10.1/Tsukuru-0.10.1-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe.sha256">SHA-256</a>
 </p>
 
 ![Fogtown Journal](docs/workspace.png)
@@ -19,7 +19,7 @@
 ## 使い方
 
 1. ローカルアカウントを作成し、復旧コードを保管します。パスワードは 15 文字以上です。
-2. 左下のメニューで **English** を選び、プロジェクト名から **Demo project** を開きます。**Project → Newsstand** で売店への経路、**Project checks → Events** で移動先の誤りを確認できます。
+2. 左下のメニューで **English** を選び、プロジェクト名から **Demo project** を開きます。**Project → Newsstand** で売店への経路、**[Project checks → Transfers](docs/transfers.png)** で Old Signpost の移動先を Clinic Lobby の (8, 8) に変更し、**Add to draft** を押すと帰路も確認できます。
 3. **Open project** で自分のゲームを開きます。画面は英語と簡体字中国語に対応しています。**Models** で日本語、英語、中国語、韓国語から回答言語を選べます。
 
 
@@ -61,6 +61,7 @@ py -3.12 -m venv .venv
 $py = ".\.venv\Scripts\python.exe"
 & $py rma/server.py --demo --audit
 & $py rma/server.py --demo --events 1
+& $py rma/server.py --demo --transfers
 & $py rma/server.py --demo --explore 1 1
 & $py rma/server.py --demo --layout 1
 & $py rma/server.py --demo --alternatives 1 1

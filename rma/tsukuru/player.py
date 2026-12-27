@@ -104,6 +104,16 @@ def variables_match(s, expected):
     )
 
 
+def position_matches(state, target):
+    return (
+        isinstance(target, list)
+        and len(target) == 3
+        and all(type(v) is int and v >= 0 for v in target)
+        and target[0] > 0
+        and target == [state.get(k) for k in ("mapId", "x", "y")]
+    )
+
+
 class Player:
     def __init__(self):
         self.process = None
@@ -295,7 +305,7 @@ class Player:
                 isinstance(goal, dict)
                 and set(goal)
                 <= set(
-                    "mapId eventId page action choices choice expectedGold switchesOn expectedVariables expect outcome".split()
+                    "mapId eventId page action choices choice expectedGold expectedPosition switchesOn expectedVariables expect outcome".split()
                 ),
                 "未知的试玩断言。",
             )
@@ -315,6 +325,17 @@ class Player:
             targets = g.approaches(ev, ev["pages"][page - 1])
             before = s.get("gold", 0)
             seq = max((t["seq"] for t in s["trace"]), default=0)
+
+            def started(snapshot):
+                return any(
+                    t["seq"] > seq
+                    and t.get("event") == eid
+                    and t.get("map") == mid
+                    and t.get("page") == page
+                    and t.get("started")
+                    for t in snapshot.get("starts", snapshot["trace"])
+                )
+
             for attempt in range(3):
                 r = route(p, [mid, s["x"], s["y"]], mid, targets, state)
                 check(r.get("complete") and len(r["legs"]) <= 1, "角色无法接近事件。")
@@ -325,23 +346,15 @@ class Player:
                     s = await self.command(moves=moves[i : i + 32])
                     if s["status"] not in ("finished", "triggered"):
                         break
-                if s["mapId"] != mid or (s["x"], s["y"]) in targets:
+                if started(s) or s["mapId"] != mid or (s["x"], s["y"]) in targets:
                     break
             check(
                 not goal.get("action") or goal["action"] == r["action"],
                 "实际交互方式不匹配。",
             )
-            if r["action"] not in ("touch", "bump"):
+            if not started(s) and r["action"] not in ("touch", "bump"):
                 s = await self.command(action="ok")
-            started = any(
-                t["seq"] > seq
-                and t.get("event") == eid
-                and t.get("map") == mid
-                and t.get("page") == page
-                and t.get("started")
-                for t in s["trace"]
-            )
-            check(started, "未读到目标事件开始回执。")
+            check(started(s), "未读到目标事件开始回执。")
             choices = list(
                 goal.get("choices", [goal["choice"]] if "choice" in goal else [])
             )
@@ -364,6 +377,11 @@ class Player:
                 s.get("canMove") and not s.get("eventRunning") and not choices,
                 "未交回操作权。",
             )
+            if "expectedPosition" in goal:
+                check(
+                    position_matches(s, goal["expectedPosition"]),
+                    f"位置回执不匹配。实际位置 M{s['mapId']} ({s['x']}, {s['y']})",
+                )
             check(
                 all(i in s["switches"] for i in goal.get("switchesOn", [])),
                 "预期开关没有开启。",

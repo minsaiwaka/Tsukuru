@@ -11,6 +11,7 @@ from .design import PARAMS, balance
 from .events import explore
 from .review import experience, references
 from .routes import inspect
+from .transfers import review_transfers
 from .store import ROOT, check, child
 from .tools import analyze, definition, definitions, pos, uint
 
@@ -26,6 +27,11 @@ ids = {"type": "array", "items": pos, "maxItems": 12}
 event = {"mapId": pos, "eventId": pos}
 arr = {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 24}
 NEW = [
+    definition(
+        "review_transfers",
+        "检查全工程地图事件页与公共事件的传送指令，列出落点、变量传送、缺少固定去路或回程的地图。按 next 翻页，每页 40 条。地图连接不代表实际可达。",
+        {"offset": uint},
+    ),
     definition(
         "explore_event",
         "按当前开关和变量重访事件，遍历选项，检查循环、卡死和重复奖励。",
@@ -79,7 +85,7 @@ NEW = [
     ),
     definition(
         "playtest_routes",
-        "routes 每项为 {steps:[{mapId,eventId,page,choices,expectedGold,switchesOn,expectedVariables}]}，只必填 mapId 和 eventId。分副本模拟输入、重试和核对回执。",
+        "routes 每项为 {steps:[{mapId,eventId,page,choices,expectedGold,expectedPosition,switchesOn,expectedVariables}]}，只必填 mapId 和 eventId。expectedPosition 为交还操作权后的 [地图编号,x,y]。分副本模拟输入、重试和核对回执。",
         {"routes": arr, "retries": {"type": "integer", "minimum": 0, "maximum": 2}},
         ["routes"],
     ),
@@ -117,7 +123,7 @@ SESSION = [
     ),
 ]
 LEGACY = set(
-    "rgss_playtest project inspect_map audit verify sprites references review_story review_game pathfind journey inspect_cell event_contact trace_quest simulate_events map_grid revise_tile revise_page revise_dialogue revise_event draft_event draft_link asset_catalog read_skill knowledge rm_guide database map_layout experience_review route_trials explore_event vault_search vault_read".split()
+    "rgss_playtest project inspect_map audit verify sprites references review_story review_game pathfind journey inspect_cell event_contact trace_quest simulate_events map_grid revise_tile revise_page revise_dialogue revise_event draft_event draft_link asset_catalog read_skill knowledge rm_guide database map_layout review_transfers experience_review route_trials explore_event vault_search vault_read".split()
 )
 LIVE = {
     "rgss_playtest",
@@ -315,6 +321,8 @@ def tool(p, name, a):
         return analyze(name, list(p.rows()), a)
     if name in ("review_events", "review_layers", "game_plan", "growth_scenario"):
         return analyze(name, data_for(p, name, a), a)
+    if name == "review_transfers":
+        return review_transfers(p, a.get("offset", 0))
     if name == "explore_event":
         return explore(p, a)
     if name == "battle_trials":

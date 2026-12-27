@@ -13,6 +13,7 @@ from .journal import Book
 from .project import Project
 from .providers import ENDPOINTS, normalize
 from .store import Gate, atomic, base, check, child
+from .transfers import review_transfers
 from .turn import Turn, pending
 
 
@@ -152,6 +153,8 @@ class Engine:
         if op == "open":
             p = self.load(d.get("root", ""), focus=d.get("focus"))
             return p.info() if self.standalone else p.view()
+        if op == "transfers":
+            return await asyncio.to_thread(review_transfers, p, full=True)
         if op == "rows":
             return list(p.rows())
         if op == "design":
@@ -224,9 +227,16 @@ class Engine:
             )
         if op == "record":
             return self.record(p, **d)
-        if op == "commit":
-            result = self.record(self.turn.p, **d)
-            self.project = self.turn.p
+        if op in ("commit", "retarget"):
+            if op == "retarget":
+                candidate = p.fork()
+                args = d["log"][-1]["args"]
+                validate(registry(p)["revise_event"]["parameters"], args)
+                candidate.stage("revise_event", args)
+            else:
+                candidate = self.turn.p
+            result = self.record(candidate, **d)
+            self.project = candidate
             return result
         if op == "production":
             return self.book.update(p, {**d["body"], "sid": d["sid"]})

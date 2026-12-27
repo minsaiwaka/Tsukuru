@@ -41,6 +41,20 @@ Use **Drafts & backups** to view diffs, undo the latest batch, save a copy or wr
 
 Open **Project notes → Rules & aliases** to link names such as `ticket price=single fare`. Different values under either name appear for review. **Project notes** stores settings, sources, revision history and conflicting candidates. Approve a replacement to supersede the previous value. Add synonyms, project rules, notes and feedback. Retrieval combines project-specific records and keyword ranking, with optional vector search for notes. A changed file marks related evidence for review. Test results and human feedback are retrieved for later tasks.
 
+## Checking and editing transfers
+
+Open **Project checks → Transfers**. Filter by map, event or ID. M, E, P and L identify the map, event, page and command line. CE identifies a common event. Pages and lines start at 1. Coordinates start at 0.
+
+![Selecting a new landing tile for the Old Signpost](transfers.png)
+
+1. Open *Fogtown Journal* and select **Old Signpost**. Map #009 is missing, so the preview shows the signpost on Clocktower Street.
+2. Choose **Clinic Lobby** and click (8, 8) or enter the coordinates. Check the preview for blocked tiles, occupied cells, touch transfers and missing exits.
+3. Select **Add to draft**. The missing map error clears. The clinic now has a fixed path in and no fixed return. Use **Drafts & backups** to inspect the diff, undo the change or apply it to a local project.
+
+The picker edits fixed destinations on map event pages and preserves the direction and fade settings. Variable destinations and common events are read-only. The path check follows fixed destinations on all pages and explicit calls to common events, starting at the new game map. Landing checks use the initial event state. Playtest story gates, intentional one-way exits, moving events and plugins in the game.
+
+Use `--transfers` for the full report. The `review_transfers` tool returns up to 40 rows. Pass `next` as the next `offset`. Use `Check project transfers | review_transfers` in a plan. Missing maps, invalid coordinates and malformed destinations block acceptance. Other findings are flagged for review.
+
 ## Maps, events and playtesting
 
 ![Alternative routes to an event](route.png)
@@ -59,6 +73,15 @@ For an MV project, open **Project checks → Test routes** and select events for
 ```
 
 Supply up to eight routes with 1–16 steps each. Use `choices` for zero-based option indices, `switchesOn` for required switches and `expectedVariables` for numeric variable values.
+
+Set `expectedPosition` to the map ID, X and Y expected when control returns to the player. This example checks both legs of a round trip.
+
+```json
+[{"steps":[
+  {"mapId":1,"eventId":151,"expectedPosition":[2,4,5]},
+  {"mapId":2,"eventId":1,"expectedPosition":[1,8,6]}
+]}]
+```
 
 ## Battle trials
 
@@ -80,6 +103,7 @@ Replace `--demo` with a project folder or project file for local checks. The MCP
 $py = ".\.venv\Scripts\python.exe"
 & $py rma/server.py --demo --audit
 & $py rma/server.py --demo --events 1
+& $py rma/server.py --demo --transfers
 & $py rma/server.py --demo --explore 1 1
 & $py rma/server.py --demo --layout 1
 & $py rma/server.py --demo --alternatives 1 1

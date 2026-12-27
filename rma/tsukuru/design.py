@@ -112,6 +112,61 @@ def report(m, args, rows, **fields):
 DIRS = ((0, 1, 1, 8), (-1, 0, 2, 4), (1, 0, 4, 2), (0, -1, 8, 1))
 
 
+def event_tiles(m):
+    w = m["width"]
+    overrides = defaultdict(list)
+    occupied = set()
+    for event in m["events"]:
+        if not event["active"]:
+            continue
+        page = event["pages"][event["active"] - 1]
+        if page.get("through"):
+            continue
+        if not (0 <= event["x"] < w and 0 <= event["y"] < m["height"]):
+            continue
+        key = event["y"] * w + event["x"]
+        if page.get("priorityType") == 1:
+            occupied.add(key)
+        elif page.get("priorityType") == 0 and page.get("tileId"):
+            overrides[key].append(page["tileId"])
+    return overrides, occupied
+
+
+def passage_mask(version, flags, stack, overrides):
+    mask = 0 if version == "XP" else 15
+    for tile in [*overrides, *reversed(stack)]:
+        if not integer(tile, 0, len(flags) - 1) or not integer(flags[tile], 0, 0xFFFF):
+            mask = None
+            break
+        flag = flags[tile]
+        if version == "XP":
+            mask |= flag & 15
+            if not flag & 16 or mask == 15:
+                break
+        elif not flag & 16:
+            mask = flag & 15
+            break
+    return mask
+
+
+class PassageMasks:
+    """A landing check only needs the target and up to four neighbours."""
+
+    def __init__(self, m, overrides):
+        self.size = m["width"] * m["height"]
+        self.data = m["data"]
+        self.flags = m.get("flags") or []
+        self.version = m["version"]
+        self.depth = 3 if self.version in ("XP", "VXAce") else 4
+        self.overrides = overrides
+
+    def __getitem__(self, i):
+        if not 0 <= i < self.size:
+            raise IndexError(i)
+        stack = self.data[i : self.depth * self.size : self.size]
+        return passage_mask(self.version, self.flags, stack, self.overrides.get(i, ()))
+
+
 def layer_review(m, args):
     w, h = m["width"], m["height"]
     size = w * h
@@ -121,19 +176,12 @@ def layer_review(m, args):
     depth = 3 if version in ("XP", "VXAce") else 4
     require(len(data) >= depth * size, "地图图层数据不完整。")
     layers = [Counter() for _ in range(depth)]
-    overrides = defaultdict(list)
-    occupied = set()
-    for event in m["events"]:
-        if not event["active"]:
-            continue
-        page = event["pages"][event["active"] - 1]
-        if page.get("through"):
-            continue
-        key = event["y"] * w + event["x"]
-        if page.get("priorityType") == 1:
-            occupied.add(key)
-        elif page.get("priorityType") == 0 and page.get("tileId"):
-            overrides[key].append(page["tileId"])
+    overrides, occupied = event_tiles(m)
+    if args.get("_grid"):
+        masks = PassageMasks(m, overrides)
+        if args["_grid"] == "sparse":
+            return masks, occupied
+        return [masks[i] for i in range(size)], occupied
     masks = []
     rows = []
     regions = Counter()
@@ -159,21 +207,7 @@ def layer_review(m, args):
                         }
                     )
             stack.append(tile)
-        mask = 0 if version == "XP" else 15
-        for tile in [*overrides.get(i, ()), *reversed(stack)]:
-            if not integer(tile, 0, len(flags) - 1) or not integer(
-                flags[tile], 0, 0xFFFF
-            ):
-                mask = None
-                break
-            flag = flags[tile]
-            if version == "XP":
-                mask |= flag & 15
-                if not flag & 16 or mask == 15:
-                    break
-            elif not flag & 16:
-                mask = flag & 15
-                break
+        mask = passage_mask(version, flags, stack, overrides.get(i, ()))
         masks.append(mask)
         if version != "XP" and len(data) >= 6 * size:
             shadow, region = data[4 * size + i], data[5 * size + i]
@@ -190,8 +224,6 @@ def layer_review(m, args):
     for row in rows:
         if row["code"] == "unknown_tile":
             row["cells"] = bad[(row["layer"], row["tile"])]
-    if args.get("_grid") is True:
-        return masks, occupied
     spawn = m["start"]
     origin = args.get("from")
     if origin is None and spawn[0] == m["mapId"]:

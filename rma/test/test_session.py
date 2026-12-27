@@ -173,3 +173,91 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
                 break
         self.assertTrue(self.e.turn.j["issues"])
         self.assertEqual(self.e.turn.pair()[1]["state"], "未完成")
+
+    async def door(self):
+        path = self.root / "data/Map001.json"
+        path.write_text(dump(Project().map(1)), "utf8")
+        await self.ws.load(root=str(self.root))
+        return dict(
+            sid=self.ws.sid,
+            rev=self.ws.rev,
+            mapId=1,
+            eventId=2,
+            page=1,
+            line=1,
+            toMap=2,
+            toX=8,
+            toY=8,
+        )
+
+    async def test_manual_transfer_restore_undo_and_apply(self):
+        w = self.ws
+        request = await self.door()
+        path = self.root / "data/Map001.json"
+        original = path.read_bytes()
+        await w.handle("retarget", request)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertIn("M2 (8, 8)", w.info["pending"][0]["summary"])
+        self.assertNotEqual(w.rev, request["rev"])
+        with self.assertRaises(ValueError):
+            await w.handle("retarget", request)
+        await w.load(sid=request["sid"])
+        self.assertEqual(len(w.log), 1)
+        await w.handle("retarget", dict(request, rev=w.rev, toX=7))
+        await w.handle("undo", dict(sid=w.sid, rev=w.rev))
+        self.assertEqual(len(w.log), 1)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertIn("Map001", await w.handle("diff", dict(sid=w.sid, rev=w.rev)))
+        with self.assertRaises(ValueError):
+            await w.handle("apply", dict(sid=w.sid, rev=w.rev))
+        await w.handle(
+            "apply", dict(sid=w.sid, rev=w.rev, intent="save-reviewed-draft")
+        )
+        self.assertFalse(w.log)
+        saved = Project(self.root).event(1, 2)["pages"][0]["list"][0]
+        self.assertEqual(saved["parameters"], [0, 2, 8, 8, 2, 0])
+        folder = w.messages[-1]["folder"]
+        self.assertEqual(
+            self.e.store.read(folder + "/before/data/Map001.json"), original
+        )
+
+    async def test_manual_transfer_conflict_keeps_original_session(self):
+        w = self.ws
+        request = await self.door()
+        await w.handle("retarget", request)
+        path = self.root / "data/Map002.json"
+        path.write_bytes(path.read_bytes() + b" ")
+        with self.assertRaises(ValueError):
+            await w.handle("retarget", dict(request, rev=w.rev, toX=7))
+        await w.load(sid=request["sid"])
+        self.assertNotEqual(w.sid, request["sid"])
+        self.assertFalse(w.log)
+        self.assertIn("Map001.json", w.messages[-1]["content"])
+        self.assertEqual(len(self.e.store.get(request["sid"])["log"]), 1)
+
+    async def test_invalid_or_unrecorded_draft_is_discarded(self):
+        w = self.ws
+        request = await self.door()
+        for change in (dict(toX=-1), dict(toMap=9), dict(eventId=1), dict(toX=True)):
+            with self.assertRaises(ValueError):
+                await w.handle("retarget", dict(request, **change))
+        with patch.object(self.e.store, "save", side_effect=OSError("full")):
+            with self.assertRaises(ValueError):
+                await w.handle("retarget", request)
+        self.assertFalse(self.e.project.edits)
+        self.assertFalse(w.log)
+        self.assertEqual(self.e.project.rev, request["rev"])
+        w.paused[w.sid] = {}
+        with self.assertRaises(ValueError):
+            await w.handle("retarget", request)
+
+    async def test_project_transfer_verification_requires_project_report(self):
+        await self.start()
+        self.e.turn.j["text"] = "验收全工程传送"
+        await self.steps(("review_events", {"mapId": 2}))
+        await self.e.call("accept", message=dict(role="assistant", content="已检查"))
+        self.assertIn("review_transfers", self.e.turn.j["repairs"][0][0])
+        await self.steps(("review_transfers", {}))
+        await self.e.call("accept", message=dict(role="assistant", content="已检查"))
+        self.assertEqual(self.e.turn.j["issues"], [])
+        self.assertEqual(self.e.turn.j["answer"], "已检查")

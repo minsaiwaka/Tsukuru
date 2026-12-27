@@ -8,10 +8,10 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>A game design and development agent for RPG Maker</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.10.1/Tsukuru-0.10.1-windows-x64.exe">Download for Windows x64</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.10.1">v0.10.1 Preview</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe">Download for Windows x64</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.0">v0.11.0 Preview</a> &nbsp;·&nbsp;
   <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.10.1/Tsukuru-0.10.1-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe.sha256">SHA-256</a>
 </p>
 
 Plan a quest, draft its events and test the route a player will take. Tsukuru reads your project files and keeps proposed changes in a draft until you apply them.
@@ -25,10 +25,10 @@ Create a local account with a password of at least 15 characters. Save the recov
 | In the demo | What to look for |
 | --- | --- |
 | **Project → Newsstand** | Three routes lead from the starting tile to the counter. The shortest takes six steps. |
-| **Project checks → Events** | The Old Signpost sends the player to a missing map, #009. |
+| **Project checks → Transfers** | Select the Old Signpost, change missing map #009 to Clinic Lobby, pick (8, 8) and add the change to a draft. The next check flags the missing return path. |
 | **Studio → Battle & economy** | A level 5 Apprentice wins 298 of 500 trials against the Mistwood Guard with seed 42. |
 
-[See the paths](docs/route.png) · [See the battle results](docs/battle.png)
+[Check a transfer](docs/transfers.png) · [See the paths](docs/route.png) · [See the battle results](docs/battle.png)
 
 ## Work on your game
 

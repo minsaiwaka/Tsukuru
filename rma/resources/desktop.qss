@@ -72,3 +72,10 @@ QCheckBox::indicator:checked {background:#2a2a2a;image:url(art:tick.svg);border-
 QPushButton#quick {padding:5px 9px}
 QPushButton#tool {padding:5px 8px}
 QLabel#mono {font-size:12px}
+QTreeWidget {border:1px solid #e6e6e6;border-radius:9px;padding:3px;background:white;outline:0}
+QTreeWidget::item {padding:8px 6px;border-bottom:1px solid #efefef;font-size:13px}
+QTreeWidget::item:hover {background:#f8f8f8}
+QTreeWidget::item:selected {background:#eaf0f6}
+QTreeWidget QHeaderView::section {padding:7px;background:#f6f6f6;color:#666;border:0;font-size:12px}
+QPushButton#go:disabled {color:#959595;background:#efefef}
+QSpinBox:disabled {color:#8c8c8c}

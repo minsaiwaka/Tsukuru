@@ -4,7 +4,7 @@
 
 ## 运行发行版
 
-在 [v0.10.1](https://github.com/minsaiwaka/tsukuru/releases/tag/v0.10.1) 下载 `Tsukuru-0.10.1-windows-x64.exe` 和同名 `.sha256` 文件。用 `Get-FileHash` 计算程序的 SHA-256，对照校验文件的第一列。双击程序，新用户创建本地账户。已有账户可直接登录。升级前关闭旧版，备份工程和 `%LOCALAPPDATA%\Tsukuru`。先用旧版完成旧版的暂停任务。
+在 [v0.11.0](https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.0) 下载 `Tsukuru-0.11.0-windows-x64.exe` 和同名 `.sha256` 文件。用 `Get-FileHash` 计算程序的 SHA-256，对照校验文件的第一列。双击程序，新用户创建本地账户。已有账户可直接登录。升级前关闭旧版，备份工程和 `%LOCALAPPDATA%\Tsukuru`。先用旧版完成旧版的暂停任务。
 
 ## 从源码构建
 
@@ -25,7 +25,7 @@ $py = ".\.venv\Scripts\python.exe"
 
 ## MV 运行时
 
-默认搜索本机 Steam 库。安装路径可设置 `RMA_MV_HOME`，`RMA_MV_RUNTIME` 可指定测试版 `Game.exe`。新建工程需要 MV 安装目录内的 `NewData`。运行 `python -X utf8 desktop/playtest.py`，测试使用临时空白地图、两名 NPC 和独立进程。
+默认搜索本机 Steam 库。安装路径可设置 `RMA_MV_HOME`，`RMA_MV_RUNTIME` 可指定测试版 `Game.exe`。新建工程需要 MV 安装目录内的 `NewData`。运行 `python -X utf8 desktop/playtest.py`，测试使用临时空白地图、两名 NPC 和独立进程。运行 `python -X utf8 rma/test/mv_transfers.py`，检查第 151 号事件、跨地图往返和两组错误落点。
 
 ## 接口
 

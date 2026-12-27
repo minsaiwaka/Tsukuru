@@ -82,7 +82,12 @@ def check_goal(p, g):
                 for c in pg["list"]:
                     if c["code"] == 201:
                         x = c["parameters"]
-                        if x[0] != 0:
+                        if (
+                            not isinstance(x, list)
+                            or len(x) < 4
+                            or not all(type(v) is int for v in x[:4])
+                            or x[0] != 0
+                        ):
                             return False
                         cell(p.map(x[1]), x[2], x[3])
         return True
@@ -223,6 +228,7 @@ def receipt(name, args, r, p):
         bad = f"{r['count']} 项待核查"
     if name in (
         "audit",
+        "review_transfers",
         "review_game",
         "review_story",
         "review_scene",

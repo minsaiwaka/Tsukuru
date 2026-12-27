@@ -112,6 +112,7 @@ async def local(call, info, args):
     if action in (
         "explore_event",
         "route_trials",
+        "review_transfers",
         "experience_review",
         "battle_trials",
         "map_layout",

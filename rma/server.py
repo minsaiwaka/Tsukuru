@@ -132,6 +132,11 @@ def main():
         ("cost", 0),
     ]:
         parser.add_argument("--" + k, type=int, default=v)
+    group.add_argument(
+        "--transfers",
+        action="store_true",
+        help="Check all transfer destinations and returns",
+    )
     group.add_argument("--layout", type=int, metavar="MAP")
     group.add_argument("--experience", type=int, metavar="MAP")
     opts = parser.parse_args()
@@ -140,6 +145,7 @@ def main():
     standalone = bool(
         opts.mcp
         or opts.audit
+        or opts.transfers
         or opts.search is not None
         or opts.route
         or opts.refs
@@ -167,6 +173,11 @@ async def execute(opts, standalone):
         info = await engine.call("open", root=project_path(opts.project))
         if opts.mcp:
             return await mcp(engine)
+        if opts.transfers:
+            print(
+                json.dumps(await engine.call("transfers"), ensure_ascii=False, indent=2)
+            )
+            return
         cmd = None
         if opts.explore or opts.alternatives:
             mid, eid = opts.explore or opts.alternatives

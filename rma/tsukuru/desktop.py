@@ -65,6 +65,7 @@ ACTIONS = {
     "review_events": "事件页检查",
     "explore_event": "事件分支与奖励",
     "route_trials": "交互路线",
+    "review_transfers": "全工程传送",
     "review_layers": "地图图层",
     "map_layout": "区域与构图",
     "experience_review": "节奏与引导",
@@ -339,9 +340,26 @@ class Window(Shell, QWidget):
     def inspect(self, op, a):
         async def task():
             await self.ws.fresh(self.payload())
+            if op == "review_transfers":
+                return await self.ws.call("transfers")
             return await self.ws.call("invoke", name=op, args=a)
 
         self.launch(task(), self.show_report)
+
+    def retarget(self, rev, **args):
+        async def task():
+            await self.ws.handle("retarget", self.payload(rev=rev, **args))
+            return await self.ws.call("transfers")
+
+        def done(result):
+            self.show_report(result)
+            self.info(
+                self.L(
+                    "已加入草稿，传送检查已更新", "Draft saved. Transfers rechecked."
+                )
+            )
+
+        self.launch(task(), done)
 
     def run_check(self):
         op = self.op.currentData()
@@ -485,13 +503,18 @@ class Window(Shell, QWidget):
     def to_chat(self):
         if self.last is None:
             return
+        text = (
+            self.transfers.chat_text()
+            if not self.transfers.body.isHidden()
+            else self.report.toPlainText()
+        )
         self.insert(
             ("\n" if self.prompt.toPlainText() else "")
             + self.L(
                 "请复核检查结果，给出修改建议。\n",
                 "Review these results and suggest changes.\n",
             )
-            + self.report.toPlainText()[:3500]
+            + text[:3500]
         )
         self.goto(1)
 
@@ -1107,8 +1130,9 @@ class Window(Shell, QWidget):
             self.source.clear()
         if session or d["rev"] != prev.get("rev") or d["focus"] != prev.get("focus"):
             self.playlist.setVisible(p.version == "MV" and not p.demo)
-            self.report.clear()
-            self.last = None
+            self.clear_report()
+            self.transfers.project = None
+            self.transfers.canvas.g = None
             self.coords.clear()
             self.breport.clear()
             self.backups.clear()
@@ -1345,6 +1369,57 @@ def launch(project="", demo=False, qa=None):
                         check(w.breport.toPlainText(), w.status.text())
                         check("Win rate" in w.breport.toPlainText(), "English battles")
                         screenshot("battle")
+                        w.open_check("review_transfers")
+                    if n == 4:
+                        panel = w.transfers
+                        check(
+                            w.last["counts"] == {"missing_map": 1, "no_path": 1},
+                            "Transfers",
+                        )
+                        check(
+                            panel.body.isVisible() and not panel.save.isEnabled(),
+                            "Missing map",
+                        )
+                        panel.search.setText("no-match")
+                        check(panel.right.isHidden(), "Filter")
+                        panel.search.clear()
+                        check(
+                            panel.item and panel.item["eventId"] == 2, "Filter cleared"
+                        )
+                        panel.maps.setCurrentIndex(panel.maps.findData(2))
+                        panel.set_point(0, 0)
+                        check(not panel.save.isEnabled(), "Wall")
+                        panel.set_point(8, 8)
+                        check(panel.save.isEnabled(), "Walkable destination")
+                        screenshot("transfers")
+                        panel.save.click()
+                    if n == 5:
+                        check(
+                            w.last["counts"] == {"clear": 1, "no_return": 1}, "Recheck"
+                        )
+                        check(len(ws.log) == 1 and ws.info["pending"], "Draft")
+                        check(not w.transfers.save.isEnabled(), "Unchanged destination")
+                        w.raw.setChecked(True)
+                        check("no_return" in w.report.toPlainText(), "Raw report")
+                        w.raw.setChecked(False)
+                        w.action("undo")
+                    if n == 6:
+                        w.side.hide()
+                        w.resize(840, 620)
+                        w.locale.setCurrentIndex(0)
+                        w.change_locale()
+                        w.open_check("review_transfers")
+                    if n == 7:
+                        check(
+                            "旧路标" in w.transfers.chat_text(),
+                            "Chinese transfer report",
+                        )
+                        check(w.grab().save(str(path / "transfers-zh.png")), "Screen")
+                        w.locale.setCurrentIndex(1)
+                        w.change_locale()
+                        w.resize(1440, 920)
+                        w.side.show()
+                        check(not ws.log and not ws.info["pending"], "Undo")
                         for i in range(len(PAGES)):
                             w.goto(i)
                             w.grab()
@@ -1378,7 +1453,7 @@ def launch(project="", demo=False, qa=None):
                                     version=__version__,
                                     ok=True,
                                     engine="Python",
-                                    checks=10,
+                                    checks=15,
                                 )
                             ),
                             "utf8",
