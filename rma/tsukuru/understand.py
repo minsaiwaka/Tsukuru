@@ -102,21 +102,21 @@ def brief(p, ref):
     return dict(ref, activePage=pg, pages=len(e["pages"]), dialogue=lines)
 
 
-def understand(p, text, aliases=(), history=(), selected=None):
+def _resolve(p, text, aliases=(), history=(), selected=None):
     q = fold(text)
     # Replacement text must never become a target or a new instruction.
+    unquoted = QUOTES.sub(" ", q)
     subject = re.split(
-        r"(?:改成|改为|换成|修改为|替换为|台词为)\s*(?=[「『“\"])|\b(?:saying|to)\s+(?=\")",
+        r'(?:改成|改为|换成|替换为|替换成|对白为|台词为|\bto\b|\bwith\b|\bsaying\b)\s*[:：]?\s*(?=[「『“"])',
         q,
         maxsplit=1,
     )[0]
-    unquoted = QUOTES.sub(" ", q)
     groups = intents(unquoted)
     create = bool(NPC.search(unquoted))
     if create:
         subject = unquoted
     if (
-        re.search(r"改成|改为|换成|替换为", unquoted)
+        re.search(r"改成|改为|换成|替换为|对白为|台词为", unquoted)
         and "dialogue" not in groups
         and QUOTES.search(q)
     ):
@@ -134,6 +134,34 @@ def understand(p, text, aliases=(), history=(), selected=None):
         )
         result["selected"] = selected
     previous = latest(p, history)
+    if not create and not (EVENT.search(unquoted) or MAP.search(unquoted)):
+        match = ORDINAL.search(unquoted)
+        if match:
+            recent = next(
+                (
+                    m
+                    for m in reversed(history)
+                    if m.get("role") == "assistant"
+                    and not m.get("failed")
+                    and m.get("delivery") not in ("已撤销", "已放弃")
+                ),
+                {},
+            )
+            refs = recent.get("targets", [])
+            if refs:
+                key = match[0]
+                index = ordinal_index(key)
+                if index >= len(refs) or not valid_ref(p, refs[index]):
+                    result.update(
+                        missingEvent=True,
+                        mapIds=[],
+                        eventIds=[],
+                        matches=[],
+                        matchCount=0,
+                    )
+                    return result
+                previous = refs[index]
+                result["ordinal"] = True
     if previous:
         result["previous"] = previous
     alias_index = {}
@@ -164,10 +192,34 @@ def understand(p, text, aliases=(), history=(), selected=None):
 
     maps = numbers(MAP, unquoted)
     ids = numbers(EVENT, unquoted)
+    pairs = []
+    if ids and maps:
+        current = None
+        tokens = [(i.start(), "map", int(i[1] or i[2])) for i in MAP.finditer(unquoted)]
+        tokens += [
+            (i.start(), "event", int(i[1] or i[2])) for i in EVENT.finditer(unquoted)
+        ]
+        for _, kind, number in sorted(tokens):
+            if kind == "map":
+                current = number
+            else:
+                pairs.append(
+                    (
+                        current
+                        if current is not None
+                        else maps[0]
+                        if len(maps) == 1
+                        else p.focus,
+                        number,
+                    )
+                )
+        pairs = list(dict.fromkeys(pairs))
     if not maps:
         named = {mid: strength(p.name(mid)) for mid in p.maps}
         top = max(named.values())
         maps = [mid for mid, v in named.items() if v == top and v[0]]
+    if ids and not pairs and maps:
+        pairs = [(mid, eid) for mid in maps for eid in ids]
     result["mapIds"] = maps[:12]
     result["eventIds"] = ids[:12]
     if any(mid not in p.maps for mid in maps):
@@ -178,7 +230,11 @@ def understand(p, text, aliases=(), history=(), selected=None):
     for mid, m in p.maps.items():
         for e in filter(None, m["events"]):
             if ids:
-                if mid in (maps or [p.focus]) and e["id"] in ids:
+                if (
+                    (mid, e["id"]) in pairs
+                    if pairs
+                    else mid in (maps or [p.focus]) and e["id"] in ids
+                ):
                     named.append(((5, 1), event_ref(p, mid, e)))
                 continue
             weight = strength(e["name"])
@@ -191,12 +247,18 @@ def understand(p, text, aliases=(), history=(), selected=None):
                     named.append(((1, 1), event_ref(p, mid, e)))
                 elif len(q) >= 2 and q in fold(e["name"]):
                     partial.append(event_ref(p, mid, e))
-    if maps and named:
+    if maps and named and not ids:
         within = [pair for pair in named if pair[1]["mapId"] in maps]
         if within or "transfer" not in groups and not create:
             named = within
-    if ids and not named:
-        result["missingEvent"] = True
+    if ids:
+        expected = pairs or [(p.focus, eid) for eid in ids]
+        found = {(v["mapId"], v["eventId"]) for _, v in named}
+        missing = [dict(mapId=m, eventId=e) for m, e in expected if (m, e) not in found]
+        if missing:
+            result.update(missingEvent=True, missingTargets=missing[:12])
+        order = {key: i for i, key in enumerate(expected)}
+        named.sort(key=lambda pair: order[(pair[1]["mapId"], pair[1]["eventId"])])
     matches = []
     if named:
         # Keep different explicitly named events, but prefer the longer match
@@ -217,15 +279,21 @@ def understand(p, text, aliases=(), history=(), selected=None):
         matches = partial
         result["partial"] = True
     elif not ids and not maps and not create:
-        follow = bool(FOLLOW.search(unquoted)) or bool(
-            re.fullmatch(
-                r"(?:那|再|然后|看下|看看|查看|检查|再查|再看看|查一下)?(?:怎么走|路线|台词|对白|奖励|分支|回访|会重复收费吗|说什么|怎么去|几步|在哪|dialogue|route|rewards?)(?:呢|吗)?[?？。! ]*",
-                unquoted,
+        follow = (
+            result.get("ordinal")
+            or bool(FOLLOW.search(unquoted))
+            or bool(
+                re.fullmatch(
+                    r"(?:那|再|然后|看下|看看|查看|检查|再查|再看看|查一下)?(?:怎么走|路线|台词|对白|奖励|分支|回访|会重复收费吗|说什么|怎么去|几步|在哪|dialogue|route|rewards?)(?:呢|吗)?[?？。! ]*",
+                    unquoted,
+                )
             )
         )
         target = (
             selected
-            if selected and re.search("选中|当前事件|这个|selected|this", q)
+            if selected
+            and not result.get("ordinal")
+            and re.search("选中|当前事件|这个|selected|this", unquoted)
             else previous or selected
         )
         if follow and valid_ref(p, target):
@@ -237,12 +305,251 @@ def understand(p, text, aliases=(), history=(), selected=None):
             result["followUp"] = True
     result["matches"] = matches[:12]
     result["matchCount"] = len(matches)
-    if len(matches) == 1 and not result.get("partial"):
+    if (
+        len(matches) == 1
+        and not result.get("partial")
+        and not result.get("missingEvent")
+        and not result.get("missingMaps")
+    ):
         result["subject"] = brief(p, matches[0])
         if not groups:
             groups.append("event")
     elif len(matches) > 1:
-        result["ambiguous"] = True
+        if (
+            ids
+            and not result.get("missingEvent")
+            and not result.get("missingMaps")
+            and len(matches) <= 12
+        ):
+            result["multiple"] = True
+        else:
+            result["ambiguous"] = True
     if create and "event" not in groups:
         groups.append("event")
     return result
+
+
+ORDINAL = re.compile(
+    r"前者|后者|第\s*(?:[一二三四五六七八九十两]|\d{1,3})\s*(?:个|项|位|家)|\b(?:first|second|third|fourth|former|latter|last) (?:one|event|npc)\b",
+    re.I,
+)
+SEPARATOR = re.compile(
+    r"[，,；;。！？!?\n]+|然后|接着|随后|再(?=查|看|把|检查|验证|确认|将|改)|以及|和|与|、|\b(?:and then|then|and)\b",
+    re.I,
+)
+EDIT = re.compile(
+    r"修改|改为|改成|换成|替换|换掉|改一下|编辑|改写|改.{0,28}(?:对白|台词)|\b(?:change|replace|edit|rewrite|update)\b",
+    re.I,
+)
+PRESERVE = re.compile(
+    r"^(?:其余|其他|但|并|请|也|都|先|只)*\s*(?:不要|别|不许|禁止|不能|不|无需|不用).{0,4}(?:动|改|编辑|碰)|^(?:don't|do not|never)\s+(?:touch|edit|change|modify)\b",
+    re.I,
+)
+REPLACEMENT = re.compile(
+    r'(?:改成|改为|换成|替换为|替换成|对白为|台词为|\bto\b|\bwith\b)\s*[:：]?\s*[「“"『]([^”」"』]+)',
+    re.I,
+)
+
+
+def ordinal_index(key):
+    if key in ("后者", "latter one") or key.startswith(("last ", "latter ")):
+        return -1
+    for i, word in enumerate(("first", "second", "third", "fourth")):
+        if key.startswith(word):
+            return i
+    num = re.search(r"\d+", key)
+    if num:
+        return int(num[0]) - 1 if int(num[0]) else 999
+    return next(
+        (
+            i
+            for i, c in enumerate("一二三四五六七八九十")
+            if c in key.replace("两", "二")
+        ),
+        0,
+    )
+
+
+def clauses(text):
+    # Keep punctuation and connectors inside dialogue or coordinates literal.
+    masked = QUOTES.sub(lambda m: " " * len(m[0]), text)
+    masked = re.sub(r"\d+\s*[,，、]\s*\d+", lambda m: " " * len(m[0]), masked)
+    start = 0
+    for sep in SEPARATOR.finditer(masked):
+        if text[start : sep.start()].strip():
+            yield text[start : sep.start()].strip()
+        start = sep.end()
+    if text[start:].strip():
+        yield text[start:].strip()
+
+
+def understand(p, text, aliases=(), history=(), selected=None):
+    """Bind each independently actionable clause to its own project references."""
+    base = _resolve(p, text, aliases, history, selected)
+    if base["createNpc"] or "forge" in base["intents"] or len(text) > 6000:
+        return base
+    parts = list(clauses(text))
+    if not 2 <= len(parts) <= 12:
+        return base
+    # A protection on another object must never become a new edit target.
+    protected = [s for s in parts if PRESERVE.search(fold(QUOTES.sub(" ", s)))]
+    if protected:
+        positive = [s for s in parts if s not in protected]
+        if len(positive) != 1 or not EDIT.search(QUOTES.sub(" ", positive[0])):
+            return base
+        request = _resolve(p, positive[0], aliases, history, selected)
+        if (
+            not request.get("subject")
+            or request["readOnly"]
+            or "dialogue" not in request["intents"]
+        ):
+            return base
+        for s in protected:
+            exclusion = _resolve(p, s, aliases)
+            if (
+                (
+                    not exclusion["matches"]
+                    and not re.search(
+                        r"奖励|金币|开关|坐标|位置|行走图|其[他余]|rewards?|gold|position|sprite",
+                        s,
+                        re.I,
+                    )
+                )
+                or any(
+                    (v["mapId"], v["eventId"])
+                    == (request["subject"]["mapId"], request["subject"]["eventId"])
+                    for v in exclusion["matches"]
+                )
+                or re.search(
+                    r"工程|项目|任何|所有|全部|草稿|文件|一切|project|anything|files?",
+                    s,
+                    re.I,
+                )
+            ):
+                return base
+        request.update(dialogueOnly=True, positiveText=positive[0])
+        return request
+    if (
+        len(base["matches"]) < 2
+        and len(list(REPLACEMENT.finditer(text))) < 2
+        and not base.get("missingTargets")
+        and not re.search(
+            r"开关|变量|全工程|all maps|variable|switch", QUOTES.sub(" ", text), re.I
+        )
+    ):
+        return base
+    records = []
+    prev = None
+    for part in parts:
+        words = fold(QUOTES.sub(" ", part))
+        if words in (
+            "先",
+            "请",
+            "帮我",
+            "只读",
+            "只检查",
+            "只看",
+            "先查",
+            "请先",
+            "first",
+            "read only",
+            "read-only",
+        ):
+            continue
+        context = (
+            history
+            if prev is None
+            else [*history, dict(role="assistant", subject=prev)]
+        )
+        sub = _resolve(p, part, aliases, context, selected)
+        if sub.get("missingMaps") or sub.get("missingEvent"):
+            # A bare E number may inherit the preceding map.
+            if not sub["mapIds"] and sub["eventIds"] and prev:
+                sub = _resolve(p, "M" + str(prev["mapId"]) + " " + part, aliases)
+            if sub.get("missingMaps") or sub.get("missingEvent"):
+                base.pop("subject", None)
+                base.update(
+                    {
+                        k: sub[k]
+                        for k in ("missingEvent", "missingTargets", "missingMaps")
+                        if k in sub
+                    }
+                )
+                return base
+        if prev and sub["eventIds"] and not sub["mapIds"]:
+            sub = _resolve(p, "M" + str(prev["mapId"]) + " " + part, aliases)
+        ref = sub.get("subject")
+        if (
+            not ref
+            and not sub["matches"]
+            and prev
+            and REPLACEMENT.search(part)
+            and re.match(
+                r"^(?:再|并|把|将|其|它的|他的|她的|的)*(?:回访|再次|首句|首次|第.{1,3}页|对白|台词|改成|改为)",
+                words,
+            )
+        ):
+            ref = prev
+        if not ref and not (
+            not sub["matches"]
+            and re.search(
+                r"(?:开关|变量|switch|variable)\s*#?\s*\d+|(?:项目|工程|全地图|all maps|project).*(?:检查|传送|transfer|audit)|检查(?:工程|项目|传送)|查传送|check transfers",
+                words,
+            )
+        ):
+            if len(REPLACEMENT.findall(text)) >= 2:
+                base["unresolvedStep"] = part[:200]
+                base.pop("subject", None)
+            return base
+        rec = dict(text=part, intents=sub["intents"])
+        if ref:
+            prev = ref
+            rec["ref"] = {
+                k: ref[k] for k in ("mapId", "eventId", "name", "mapName", "x", "y")
+            }
+        records.append(rec)
+    if len(records) < 2:
+        return base
+    # A shared predicate applies to the preceding list of bare names.
+    for i in range(len(records) - 2, -1, -1):
+        r, n = records[i : i + 2]
+        if not r.get("ref") or not n.get("ref"):
+            continue
+        if (
+            r["intents"] == ["event"]
+            and not re.search(
+                r"奖励|回访|金币|重复|开关|分支|reward|revisit|gold", r["text"], re.I
+            )
+            and not EDIT.search(r["text"])
+        ):
+            if REPLACEMENT.search(n["text"]):
+                if not base.get("ambiguous") and not base.get("multiple"):
+                    base["unresolvedStep"] = r["text"][:200]
+                return base
+            r["intents"] = n["intents"]
+            r["shared"] = n.get("shared", n["text"])
+    refs = {
+        (r["ref"]["mapId"], r["ref"]["eventId"]): r["ref"]
+        for r in records
+        if r.get("ref")
+    }
+    if (
+        len(refs) == 1
+        and len(records) == 2
+        and all(x.get("ref") for x in records)
+        and len(REPLACEMENT.findall(text)) < 2
+    ):
+        return base
+    if base.get("missingMaps"):
+        return base
+    for key in ("ambiguous", "partial", "missingTargets", "missingEvent", "subject"):
+        base.pop(key, None)
+    base.update(
+        steps=records, matches=list(refs.values()), matchCount=len(refs), multiple=True
+    )
+    base["intents"] = list(
+        dict.fromkeys(k for step in records for k in step["intents"])
+    )
+    if len(refs) == 1:
+        base["subject"] = brief(p, next(iter(refs.values())))
+    return base

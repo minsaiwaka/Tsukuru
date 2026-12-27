@@ -1,0 +1,414 @@
+"""Project-grounded steps shared by the local assistant and model turns.
+
+The input/rejection and post-execution checks adapt the guardrail sequence
+in openai-agents-python (MIT). See THIRD_PARTY_NOTICES.md.
+"""
+
+import re
+from .understand import QUOTES, EDIT, REPLACEMENT, dialogue_blocks, fold
+from .store import check
+
+VERIFY = re.compile(
+    r"验收|确认.*(?:无误|正常|问题|通过)|验证|\b(?:verify|validate)\b", re.I
+)
+REVISIT = re.compile(
+    r"回访|分支|重复|奖励|选项|卡死|再聊|再对话|金币|扣款|revisit|reward|branch|gold|repeat|choice",
+    re.I,
+)
+WRITE = re.compile(
+    r"新增|创建|新建|加一个|放一个|添加|插入|删除|重做|优化|修复|修正|调整|生成|制作|设计|放置|写入|设置|改|换|编辑|替换|补上|做个|做一|安排|\b(?:add|create|modify|change|make|fix|write|design|edit|build|update|replace|place|remove|generate|draft|rewrite)\b",
+    re.I,
+)
+QUERY = re.compile(
+    r"^(?:请|帮我|先|给我|麻烦|能否|能不能|可否|你|帮忙|我想知道|\s)*(?:看看|看下|查|检查|核对|验证|验收|对比|比较|搜索|统计|解释|分析|告诉|列出|找出|找一下|有没有|怎么|如何|为什么|哪些|能不能|能否)|怎么走|怎么去|说什么|在哪|吗[?？。 ]*$|[?？]$|^(?:what|why|how|which|show|check|verify|compare|inspect|find|where|list|explain|analy[sz]e)\b",
+    re.I,
+)
+
+
+def target(a):
+    return a.get("mapId"), a.get("eventId")
+
+
+def label(a):
+    return "M{mapId} E{eventId}".format(**a)
+
+
+def units(data, text):
+    if data.get("steps"):
+        return data["steps"]
+    refs = data.get("matches") if data.get("multiple") else [data.get("subject")]
+    return [
+        dict(
+            ref=ref,
+            text=data.get("positiveText", text),
+            intents=data.get("intents", []),
+        )
+        for ref in refs
+    ]
+
+
+def replacement(p, ref, text):
+    # Only bind a literal to a unique, existing dialogue block.
+    literal = REPLACEMENT.search(text)
+    if not literal or not EDIT.search(QUOTES.sub(" ", text)):
+        return
+    mid, eid = target(ref)
+    blocks = list(dialogue_blocks(p.event(mid, eid)))
+    before = text[: literal.start()]
+    words = fold(QUOTES.sub(" ", before))
+    page = re.search(
+        r"第\s*([一二三四五六七八九十]|\d+)\s*页|(?:page|p)\s*#?\s*(\d+)", words
+    )
+    if page:
+        n = page[1] or page[2]
+        number = int(n) if n.isdigit() else "一二三四五六七八九十".index(n) + 1
+        blocks = [b for b in blocks if b["page"] == number]
+    elif re.search(r"回访|再次|第二次|再来|revisit|return visit", words):
+        blocks = [b for b in blocks if b["page"] == 2]
+    elif re.search(r"首次|初次|第一次|first visit", words):
+        blocks = [b for b in blocks if b["page"] == 1]
+    old = [v for v in QUOTES.findall(before) if fold(v) != fold(ref["name"])]
+    if old:
+        blocks = [b for b in blocks if old[-1] in b["text"]]
+    if len(blocks) != 1:
+        return
+    b = blocks[0]
+    return dict(
+        mapId=mid,
+        eventId=eid,
+        page=b["page"],
+        line=b["line"],
+        oldText=b["text"],
+        text=literal[1],
+    )
+
+
+def plan(p, data, text):
+    """Infer only unambiguous work. No tool call is derived from quoted text."""
+    rows = []
+    words = fold(QUOTES.sub(" ", text))
+    verify = bool(VERIFY.search(words))
+    readonly = data.get("readOnly") or bool(
+        QUERY.search(words) and not WRITE.search(words) and not data.get("createNpc")
+    )
+    if data.get("unresolvedStep"):
+        return [], True
+    if (
+        data.get("createNpc")
+        and not readonly
+        and not data.get("missingMaps")
+        and len(data["mapIds"]) <= 1
+        and "forge" not in data["intents"]
+        and "transfer" not in data["intents"]
+    ):
+        from .ask import fields
+
+        params = fields(text)
+        if (
+            params.get("name")
+            and "x" in params
+            and ("text" in params or "repeatText" in params)
+            and QUOTES.search(text)
+        ):
+            mid = (data["mapIds"] or [p.focus])[0]
+            return [
+                dict(tool="draft_event", args=dict(type="npc", mapId=mid, **params))
+            ], False
+    if (
+        data.get("missingEvent")
+        or data.get("missingMaps")
+        or data.get("partial")
+        or data.get("ambiguous")
+        or data.get("createNpc")
+        or "forge" in data["intents"]
+    ):
+        return [], readonly
+
+    def add(tool, args, **opts):
+        row = dict(tool=tool, args=args, **opts)
+        if row not in rows:
+            rows.append(row)
+
+    for step in units(data, text):
+        ref = step.get("ref")
+        kinds = step["intents"]
+        raw = step["text"]
+        q = fold(QUOTES.sub(" ", step.get("shared", raw)))
+        if ref:
+            args = dict(mapId=ref["mapId"], eventId=ref["eventId"])
+            edit = None if readonly else replacement(p, ref, raw)
+            if edit:
+                add("revise_dialogue", edit)
+            elif (
+                not readonly
+                and "dialogue" in kinds
+                and REPLACEMENT.search(raw)
+                and EDIT.search(QUOTES.sub(" ", raw))
+            ):
+                data["unresolvedStep"] = raw[:200]
+                return [], True
+            elif (
+                data.get("multiple")
+                and kinds == ["event"]
+                and not REVISIT.search(q)
+                and not verify
+            ):
+                add("inspect_map", args, verify=False)
+            if "route" in kinds:
+                add("route_trials", args, verify=verify)
+            if REVISIT.search(q) and ("event" in kinds) and not (edit and not verify):
+                add("explore_event", args, verify=verify)
+            if "transfer" in kinds:
+                add("inspect_map", args, verify=verify, transfer=True)
+            elif "dialogue" in kinds and not edit:
+                add("inspect_map", args, verify=verify)
+            if (
+                verify
+                and "event" in kinds
+                and "route" not in kinds
+                and not edit
+                and not {"transfer", "dialogue"}.intersection(kinds)
+            ):
+                add("explore_event", args, verify=True)
+        else:
+            if "transfer" in kinds and (
+                re.search(
+                    r"全工程|所有地图|全地图|project.wide|all maps|all transfers", q
+                )
+                or data.get("steps")
+                and not data.get("mapIds")
+            ):
+                add("review_transfers", {}, verify=verify)
+            for k, n in re.findall(r"(开关|变量|switch|variable)\s*#?\s*(\d+)", q):
+                if 0 < int(n) and len(rows) < 12:
+                    add(
+                        "references",
+                        dict(
+                            kind="switch" if k in ("开关", "switch") else "variable",
+                            id=int(n),
+                        ),
+                        verify=verify,
+                    )
+            if (
+                re.search(r"检查工程|检查项目|工程检查|audit|check (the )?project", q)
+                and not "transfer" in kinds
+            ):
+                add("audit", {}, verify=verify)
+    if not rows and not WRITE.search(words):
+        for mid in data.get("mapIds", []):
+            if re.search(r"图层|通行|地形|layers?|terrain", words):
+                add("review_layers", dict(mapId=mid), verify=verify)
+            if "event" in data["intents"] and not data.get("matches"):
+                add("review_events", dict(mapId=mid), verify=verify)
+        for battle in battle_args(words):
+            add("battle_trials", battle, verify=verify)
+    return rows, readonly
+
+
+def dialogue_rows(rows):
+    return [v["args"] for v in rows if v["tool"] == "revise_dialogue"]
+
+
+def edit_guard(data, rows, name, a):
+    check(
+        not data.get("missingEvent")
+        and not data.get("missingMaps")
+        and not data.get("partial"),
+        "目标不完整，请先核对地图和事件编号。",
+    )
+    if name == "draft_event":
+        for step in rows:
+            if step["tool"] == "draft_event":
+                check(
+                    all(a.get(k) == v for k, v in step["args"].items()),
+                    "请按指定地图、坐标、角色名和两次对白创建角色。",
+                )
+    changes = dialogue_rows(rows)
+    if data.get("dialogueOnly") or (
+        changes
+        and all(
+            r["tool"]
+            in ("revise_dialogue", "inspect_map", "explore_event", "route_trials")
+            for r in rows
+        )
+        and not set(data["intents"]).intersection(
+            ("battle", "assets", "quest", "transfer")
+        )
+    ):
+        check(name == "revise_dialogue", "本轮只允许修改指定对白。")
+    if "eventId" in a and not data.get("createNpc") and data.get("matches"):
+        check(
+            target(a) in {target(v) for v in data["matches"]},
+            "修改目标与指定事件不一致，请核对地图和事件编号。",
+        )
+    if changes and "eventId" in a and name in ("revise_dialogue", "revise_event"):
+        check(
+            name == "revise_dialogue" and a in changes,
+            "请用 revise_dialogue 按指定事件、页码、原文及新对白修改。",
+        )
+
+
+def check_row(p, row, receipts):
+    args = row["args"]
+    name = row["tool"]
+    if name == "draft_event":
+        return (
+            "done"
+            if npc_present(p, args)
+            and any(
+                r["tool"] == name
+                and r["passed"]
+                and all(r["args"].get(k) == v for k, v in args.items())
+                for r in receipts
+            )
+            else "missing"
+        )
+    if name == "revise_dialogue":
+        from .review import goal_met
+
+        if goal_met(p, dict(args, kind="dialogue")):
+            return "done"
+        return "missing"
+    for r in reversed(receipts):
+        if (
+            r["revision"] == p.rev
+            and r["tool"] == name
+            and not r.get("error")
+            and all(r["args"].get(k) == v for k, v in args.items())
+        ):
+            if (
+                row.get("transfer")
+                and row.get("verify")
+                and r.get("landingOK") is not True
+            ):
+                return "failed"
+            return "done" if r["passed"] or not row.get("verify") else "failed"
+    return "missing"
+
+
+def gaps(p, rows, receipts):
+    issues = []
+    for row in rows:
+        status = check_row(p, row, receipts)
+        if status == "done":
+            continue
+        a = row["args"]
+        where = (
+            label(a)
+            if "eventId" in a
+            else f"{a['kind']} {a['id']}"
+            if "id" in a
+            else f"M{a['mapId']}"
+            if "mapId" in a
+            else f"Lv.{a['level']}"
+            if "level" in a
+            else ""
+        )
+        if "page" in a:
+            where += f" P{a['page']} L{a['line']}"
+        issues.append(
+            ("缺少本版本检查" if status == "missing" else "验证未通过")
+            + " · "
+            + row["tool"]
+            + " "
+            + where
+        )
+    return issues
+
+
+def stage_dialogues(p, edits):
+    """Stage a complete batch on a disposable copy, then verify every block."""
+    from .catalog import registry, validate
+    from .review import goal_met
+
+    check(2 <= len(edits) <= 12, "请选择 2 至 12 条对白。")
+    candidate = p.fork()
+    schema = registry(candidate)["revise_dialogue"]["parameters"]
+    seen = set()
+    for a in edits:
+        validate(schema, a)
+        key = (*target(a), a["page"], a["line"])
+        check(key not in seen, "同一处对白指定了多个修改，请确认新内容。")
+        seen.add(key)
+        candidate.stage("revise_dialogue", a)
+    check(
+        all(goal_met(candidate, dict(a, kind="dialogue")) for a in edits),
+        "对白位置已变化，请重新查询。",
+    )
+    if p.legacy:
+        candidate.outputs()
+    return candidate
+
+
+def battle_args(text):
+    """Extract a fully specified basic battle comparison. Don't guess loadouts."""
+    if not re.search(r"胜率|战斗模拟|模拟战斗|win rate|simulate combat", text, re.I):
+        return []
+    if re.search(
+        r"装备|技能|武器|命中|暴击|防具|种子|gear|skill|seed|weapon|armor|critical",
+        text,
+        re.I,
+    ):
+        return []
+    classes = re.findall(r"(?:职业|class)\s*#?\s*(\d+)", text, re.I)
+    enemies = re.findall(r"(?:敌人|敌方|enemy)\s*#?\s*(\d+)", text, re.I)
+    levels = re.findall(r"(?:等级|\blevel|\blv\.?)\s*(\d+)|(\d+)\s*级", text, re.I)
+    counts = re.findall(r"(\d+)\s*(?:次|场|trials|runs)", text, re.I)
+    if (
+        len(classes) != 1
+        or len(enemies) != 1
+        or not 1 <= len(levels) <= 5
+        or len(counts) > 1
+    ):
+        return []
+    if any(
+        len(n) > 6 or not int(n)
+        for n in classes + enemies + counts + [x or y for x, y in levels]
+    ):
+        return []
+    if counts and not 10 <= int(counts[0]) <= 3000:
+        return []
+    numbers = list(dict.fromkeys(int(x or y) for x, y in levels))
+    if max(numbers) > 99:
+        return []
+    return [
+        dict(
+            classId=int(classes[0]),
+            enemyId=int(enemies[0]),
+            level=n,
+            trials=int(counts[0]) if counts else 400,
+        )
+        for n in numbers
+    ]
+
+
+def npc_present(p, args):
+    events = [
+        e
+        for e in p.map(args["mapId"])["events"]
+        if e and all(e[k] == args[k] for k in ("x", "y", "name"))
+    ]
+    if len(events) != 1:
+        return False
+    blocks = list(dialogue_blocks(events[0]))
+    return all(
+        key not in args
+        or "\n".join(b["text"] for b in blocks if b["page"] == i).split("\n")[
+            : len(args[key].split("\n"))
+        ]
+        == args[key].split("\n")
+        for i, key in enumerate(("text", "repeatText"), 1)
+    )
+
+
+def transfer_result(p, args):
+    from .transfers import review_transfers
+
+    rows = [
+        r for r in review_transfers(p, full=True)["rows"] if target(r) == target(args)
+    ]
+    return dict(
+        complete=bool(rows) and all(r["level"] == "ok" for r in rows),
+        rows=rows[:8],
+        count=len(rows),
+    )

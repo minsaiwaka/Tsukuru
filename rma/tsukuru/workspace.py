@@ -173,7 +173,7 @@ class Workspace:
         )
         self.messages = messages
         self.log = log
-        if operation in ("commit", "retarget", "manual"):
+        if operation in ("commit", "retarget", "manual", "batch"):
             self.project = data["project"]
         self.tasks = data["tasks"] + [t for t in self.tasks if t["sid"] != self.sid]
         title = next(
@@ -447,6 +447,7 @@ class Workspace:
         if self.sid in self.paused and op in (
             "retarget",
             "manual",
+            "batch",
             "ask",
             "undo",
             "apply",
@@ -474,6 +475,7 @@ class Workspace:
             "export",
             "retarget",
             "manual",
+            "batch",
             "ask",
             "undo",
             "local",
@@ -601,6 +603,30 @@ class Workspace:
             self.project["focus"] = b["mapId"]
         elif op == "clear":
             await self.load(root=self.root)
+        elif op == "batch":
+            edits = b["edits"]
+            check(
+                isinstance(edits, list)
+                and 2 <= len(edits) <= 12
+                and all(isinstance(a, dict) for a in edits),
+                "请核对对白修改。",
+            )
+            task = uid()
+            entries = [dict(taskId=task, name="revise_dialogue", args=a) for a in edits]
+            msg = dict(
+                role="assistant",
+                taskId=task,
+                local=True,
+                delivery="草稿",
+                content=f"已更新 {len(edits)} 处对白。"
+                if self.language != "en"
+                else f"Updated {len(edits)} dialogue blocks.",
+            )
+            await self.record(
+                operation="batch",
+                log=[*self.log, *entries],
+                messages=[*self.messages, msg],
+            )
         elif op == "manual":
             method = b["method"]
             check(

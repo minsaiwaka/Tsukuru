@@ -136,6 +136,10 @@ def validate_response(raw, plain):
             and isinstance(f.get("arguments"), str),
             "模型返回的工具调用格式不完整。",
         )
+    check(
+        len({c["id"] for c in calls}) == len(calls),
+        "同一批次的工具调用编号重复，未执行。",
+    )
     return msg
 
 

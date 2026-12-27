@@ -157,6 +157,8 @@ class Conversation:
             self.prompt.setFocus()
         elif op == "choose":
             self.local_question(question, ref)
+        elif op == "batch":
+            self.action("batch", edits=a["edits"])
         elif op == "forge":
             self.open_forge(a.get("fields"))
         elif op in ("new", "edit"):

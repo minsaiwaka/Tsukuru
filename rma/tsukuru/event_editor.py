@@ -44,7 +44,19 @@ class EventEditor(QDialog):
             self.before = QPlainTextEdit()
             self.before.setReadOnly(True)
             find = self.fields.get("find")
-            if find:
+            if self.fields.get("page") and self.fields.get("line"):
+                self.lines.setCurrentIndex(
+                    next(
+                        (
+                            i
+                            for i, b in enumerate(self.blocks)
+                            if (b["page"], b["line"])
+                            == (self.fields["page"], self.fields["line"])
+                        ),
+                        0,
+                    )
+                )
+            elif find:
                 self.lines.setCurrentIndex(
                     next((i for i, b in enumerate(self.blocks) if find in b["text"]), 0)
                 )

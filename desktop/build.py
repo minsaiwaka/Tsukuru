@@ -43,7 +43,8 @@ def build():
     Image.open(out / "icon.png").save(
         out / "app.ico", sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)]
     )
-    version = tuple(map(int, __version__.split("."))) + (0,)
+    release, _, revision = __version__.partition("-r")
+    version = tuple(map(int, release.split("."))) + (int(revision or 0),)
     fields = dict(
         ProductName="Tsukuru",
         FileDescription="Tsukuru | RPG Maker",

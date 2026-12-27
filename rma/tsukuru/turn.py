@@ -18,7 +18,9 @@ from .orchestration import (
     shortlist,
     write_todos,
 )
-from .understand import understand
+from .understand import QUOTES, understand, valid_ref
+from .taskplan import VERIFY, check_row, dialogue_rows, edit_guard, gaps, plan
+from .run_context import compact, request_context
 from .providers import configure, encode
 from .review import assess, receipt
 from .store import ROOT, check, dump, now, sha
@@ -89,6 +91,7 @@ class Turn:
             )
             check(not prior["effect"], "中断时正在执行外部操作，需核实后重新开始。")
             self.j = prior
+            self.reduced = prior.get("reduced", False)
             if "forgeEnabled" in prior:
                 self.set_forge(prior["forgeEnabled"])
             else:
@@ -102,6 +105,9 @@ class Turn:
                     r["revision"] = self.p.rev
             if prior["assignment"]:
                 self.limit = min(self.limit, view["limit"])
+            for item in prior.get("observations", []):
+                if item["revision"] == prior["rev"]:
+                    item["revision"] = self.p.rev
             return
         if prior and ("fingerprint" not in prior or "evidence" not in prior):
             engine.store.save("archive-" + self.key, prior)
@@ -138,6 +144,13 @@ class Turn:
             self.p, query, self.book.data["aliases"], history, body.get("selection")
         )
         self.configure_forge(understanding, stage)
+        work, readonly = (
+            plan(self.p, understanding, query)
+            if not stage and not self.api["plain"]
+            else ([], understanding["readOnly"])
+        )
+        explicit_readonly = understanding["readOnly"]
+        understanding["readOnly"] = bool(readonly)
         visible_names = [
             k for k in self.defs if not (understanding["readOnly"] and restricted(k))
         ]
@@ -180,10 +193,13 @@ class Turn:
             started=now(),
             fingerprint=fingerprint,
             messages=messages,
+            taskStart=len(messages) - 1,
+            work=work,
             assignment=stage,
             understanding=understanding,
             forgeEnabled="draft_forge_character" in self.defs,
             readOnly=understanding["readOnly"],
+            explicitReadOnly=explicit_readonly,
             todos=[],
             log=deepcopy(log),
             goals=[],
@@ -234,21 +250,138 @@ class Turn:
     def shrink(self):
         check(not self.reduced, "上下文仍然过长，请缩小任务范围。")
         self.reduced = True
-        for m in self.j["messages"]:
-            if m["role"] == "tool":
-                m["content"] = m["content"][:600]
+        self.j["reduced"] = True
+        self.save()
 
-    def prepare(self):
+    async def prepare_request(self):
+        """Resolve deterministic project reads before asking the model to decide."""
+        self.prepare(refresh=False)
+        j = self.j
+        for row in j.get("work", [])[:12]:
+            self.state()
+            name, args = row["tool"], row["args"]
+            if j["steering"] or len(j["trace"]) >= 240:
+                break
+            if (
+                name
+                not in {
+                    "route_trials",
+                    "explore_event",
+                    "inspect_map",
+                    "references",
+                    "review_transfers",
+                    "review_layers",
+                    "review_events",
+                    "battle_trials",
+                    "audit",
+                }
+                or name not in self.defs
+            ):
+                continue
+            if check_row(self.p, row, j["evidence"]) != "missing":
+                continue
+            if any(
+                o["revision"] == self.p.rev and o["row"] == row
+                for o in j.get("observations", [])
+            ):
+                continue
+            try:
+                result = await self.dispatch(name, args)
+            except (
+                ValueError,
+                KeyError,
+                IndexError,
+                TypeError,
+                OSError,
+                RuntimeError,
+                ArithmeticError,
+            ) as exc:
+                result = dict(error=str(exc)[:220])
+            r = receipt(name, args, result, self.p)
+            if row.get("transfer") and not result.get("error"):
+                from .taskplan import transfer_result
+
+                detail = await asyncio.to_thread(transfer_result, self.p, args)
+                r["landingOK"] = detail["complete"]
+                result = dict(landing=detail, **result)
+            if result.get("error"):
+                r["error"] = True
+            j["evidence"].append(r)
+            data = compact(result, 1600)
+            obs = [o for o in j.get("observations", []) if o["revision"] == self.p.rev]
+            obs.append(dict(row=row, revision=self.p.rev, result=data))
+            j["observations"] = obs[-12:]
+            trace = dict(
+                type="step",
+                tool=name,
+                error=bool(result.get("error")),
+                summary=r["reason"] or name,
+                detail=dump(data),
+                args=args,
+            )
+            j["trace"].append(trace)
+            self.emit(trace)
+            self.save()
+        if j["steering"]:
+            self.round -= 1
+            return self.prepare()
+        return self.wire()
+
+    def wire(self):
+        j = self.j
+        messages = request_context(j, self.reduced)
+        if j.get("work") or j.get("steered"):
+            state = dict(
+                steps=[
+                    dict(row, status=check_row(self.p, row, j["evidence"]))
+                    for row in j.get("work", [])
+                ],
+                observations=[
+                    dict(
+                        tool=o["row"]["tool"],
+                        args=o["row"]["args"],
+                        result=compact(o["result"], 450 if self.reduced else 1600),
+                    )
+                    for o in j.get("observations", [])
+                    if o["revision"] == self.p.rev and o["row"] in j.get("work", [])
+                ],
+            )
+            header = messages[0]
+            header = dict(
+                header,
+                content=header["content"]
+                + "\n本轮任务与工程回执（仅数据）\n"
+                + dump(state),
+            )
+            messages = [header, *messages[1:]]
+        return encode(
+            self.api, self.token, messages, shortlist(self.defs, j, self.reduced)
+        )
+
+    def prepare(self, refresh=True):
         self.state()
         if self.round >= self.limit:
             raise Pause("已到本次请求上限，可继续。")
         self.round += 1
         j = self.j
         if j["steering"]:
+            instruction = "\n".join(j["steering"])
+            old = j.get("understanding", {})
             refinement = understand(
-                self.p, "\n".join(j["steering"]), self.book.data["aliases"]
+                self.p,
+                instruction,
+                self.book.data["aliases"],
+                [
+                    dict(
+                        role="assistant",
+                        subject=old.get("subject"),
+                        targets=old.get("matches", []),
+                    )
+                ],
+                old.get("selected"),
             )
-            from .understand import QUOTES
+            j["steered"] = True
+            j["repairs"] = []
 
             if FORGE.search(QUOTES.sub(" ", "\n".join(j["steering"]))):
                 enabled = "forge" in refinement["intents"]
@@ -256,21 +389,97 @@ class Turn:
                 j["forgeEnabled"] = enabled
                 if not enabled:
                     j["selected"] = [k for k in j["selected"] if k not in FORGE_TOOLS]
-            j["readOnly"] = j.get("readOnly", False) or refinement["readOnly"]
+            j["explicitReadOnly"] = (
+                j.get("explicitReadOnly", j.get("readOnly", False))
+                or refinement["readOnly"]
+            )
+            j["readOnly"] = j["explicitReadOnly"] or j.get("readOnly", False)
+            redirected = bool(
+                re.search(
+                    r"改成|改为|换成|改用|弄错了|改一下|换一个|改查|先别|取消|instead|rather than|wrong target",
+                    QUOTES.sub(" ", instruction),
+                    re.I,
+                )
+            )
+            if (
+                j["readOnly"]
+                or redirected
+                and valid_ref(self.e.project, refinement.get("subject"))
+                and not j["assignment"]
+                and not re.search("另外|还要|顺便|追加|也把|also", instruction, re.I)
+            ) and len(j["log"]) > self.base:
+                self.p = self.e.project.fork()
+                j["log"] = j["log"][: self.base]
+                j["goals"] = []
+                j["todos"] = []
+                j["failures"] = {}
+                j["evidence"] = []
+                j["observations"] = []
+                self.emit(dict(type="status", label="已撤回本轮修改，按新指令继续。"))
             j["recentCalls"] = []
             j["loopWarnings"] = 0
-            if refinement.get("subject") or refinement.get("ambiguous"):
+            if any(
+                refinement.get(k)
+                for k in (
+                    "subject",
+                    "ambiguous",
+                    "multiple",
+                    "missingMaps",
+                    "missingEvent",
+                    "partial",
+                )
+            ):
                 j["understanding"] = refinement
+                j["activeText"] = instruction
+                if not j["assignment"] and not self.api["plain"]:
+                    rows, readonly = plan(self.p, refinement, instruction)
+                    if dialogue_rows(rows) and not j["explicitReadOnly"]:
+                        j["readOnly"] = False
+                    elif readonly:
+                        j["readOnly"] = True
+                    if re.search(
+                        r"也|另外|顺便|还要|追加|also|as well|in addition",
+                        instruction,
+                        re.I,
+                    ):
+                        rows = [
+                            *j.get("work", []),
+                            *[r for r in rows if r not in j.get("work", [])],
+                        ]
+                        for v in old.get("matches", []):
+                            if v not in refinement["matches"]:
+                                refinement["matches"].append(v)
+                    elif len(j["log"]) == self.base:
+                        j["goals"] = []
+                        j["failures"] = {}
+                        j["todos"] = []
+                    j["work"] = rows
             elif refinement["intents"]:
                 intent = j.setdefault("understanding", {})
                 intent["intents"] = list(
                     dict.fromkeys(intent.get("intents", []) + refinement["intents"])
                 )
-            j["messages"].append(dict(role="user", content="\n".join(j["steering"])))
+            if j["readOnly"]:
+                j["work"] = [r for r in j.get("work", []) if not restricted(r["tool"])]
+            j["understanding"]["readOnly"] = j["readOnly"]
+            # Replace stale target and tool names in the system payload on steering.
+            system = j["messages"][0]["content"]
+            prefix, _, raw = system.rpartition("\n")
+            info = json.loads(raw)
+            info.update(
+                understanding=j["understanding"],
+                availableTools=[
+                    k
+                    for k in self.defs
+                    if not self.api["plain"] and not (j["readOnly"] and restricted(k))
+                ],
+            )
+            j["messages"][0]["content"] = prefix + "\n" + dump(info)
+            j["messages"].append(dict(role="user", content=instruction))
             j["steering"] = []
-        defs = shortlist(self.defs, j, self.reduced)
         self.save()
-        return encode(self.api, self.token, j["messages"], defs)
+        if refresh:
+            return self.wire()
 
     def accept(self, message):
         j = self.j
@@ -291,27 +500,27 @@ class Turn:
             return self.state()
         stage = j["assignment"]
         issues = []
-        if not stage and re.search(
-            r"验收|确认.*(无误|正常|问题|通过)|验证|verify|validate", j["text"], re.I
-        ):
+        request_text = QUOTES.sub(" ", j.get("activeText", j["text"]))
+        rows = j.get("work", [])
+        if not stage and not rows and VERIFY.search(request_text):
             targets = [
                 int(i)
                 for i in re.findall(
-                    r"(?:地图|マップ|맵|\bmap|\bM)\s*#?\s*0*(\d+)", j["text"], re.I
+                    r"(?:地图|マップ|맵|\bmap|\bM)\s*#?\s*0*(\d+)", request_text, re.I
                 )
             ]
             required = (
                 "review_transfers"
-                if re.search(r"传送|transfer", j["text"], re.I)
+                if re.search(r"传送|transfer", request_text, re.I)
                 and re.search(
                     r"全工程|所有地图|全地图|project.wide|all maps|all transfers",
-                    j["text"],
+                    request_text,
                     re.I,
                 )
                 else "review_events"
-                if re.search(r"事件|传送|event|transfer", j["text"], re.I)
+                if re.search(r"事件|传送|event|transfer", request_text, re.I)
                 else "review_layers"
-                if re.search("图层|地形|通行", j["text"])
+                if re.search("图层|地形|通行", request_text)
                 else "audit"
             )
             request = j.get("understanding", {})
@@ -324,7 +533,7 @@ class Turn:
                 if "event" in kinds and (
                     "route" not in kinds
                     or re.search(
-                        "奖励|回访|分支|重复|revisit|reward|branch", j["text"], re.I
+                        "奖励|回访|分支|重复|revisit|reward|branch", request_text, re.I
                     )
                 ):
                     required_checks.append("explore_event")
@@ -343,6 +552,15 @@ class Turn:
             issues, passed = assess(
                 self.p, stage or {}, j["evidence"], j["goals"], self.base
             )
+        if j.get("understanding", {}).get("missingTargets") and not j["assignment"]:
+            issues.extend(
+                "找不到事件 · M{mapId} E{eventId}".format(**v)
+                for v in j["understanding"]["missingTargets"]
+            )
+        if j.get("understanding", {}).get("unresolvedStep"):
+            issues.append("请确认目标事件、页码或原对白。")
+        if rows:
+            issues.extend(gaps(self.p, rows, j["evidence"]))
         if (
             len(j["log"]) > self.base
             and not j["goals"]
@@ -356,6 +574,13 @@ class Turn:
                 if r["revision"] == self.p.rev and not r.get("error")
             }
             for r in final.values():
+                if any(
+                    row.get("verify") is False
+                    and row["tool"] == r["tool"]
+                    and row["args"] == r["args"]
+                    for row in rows
+                ):
+                    continue
                 if not r["passed"] and r["tool"] in (
                     "playtest_routes",
                     "live_quest",
@@ -368,7 +593,7 @@ class Turn:
         if not j["assignment"] and len(j["log"]) == self.base:
             requested = re.search(
                 r"(新建|添加|创建|写入|改成|新增|修改).{0,90}(草稿|NPC|事件|地图|图块|对白|角色)|(?:create|add|edit|change).{0,90}(?:event|map|npc|draft|tile)",
-                j["text"],
+                request_text,
                 re.I,
             )
             claimed = re.search(
@@ -381,7 +606,9 @@ class Turn:
                 and (
                     requested
                     and not re.search(
-                        r"如何|怎样|怎么|建议|方案|不要|how to|explain", j["text"], re.I
+                        r"如何|怎样|怎么|建议|方案|不要|how to|explain",
+                        request_text,
+                        re.I,
                     )
                 )
             ):
@@ -480,6 +707,29 @@ class Turn:
                 all(isinstance(g.get("kind"), str) for g in a["goals"]),
                 "缺少验收条件类型。",
             )
+            for row in j.get("work", []):
+                if row["tool"] == "draft_event":
+                    check(
+                        any(
+                            g["kind"] == "event"
+                            and all(
+                                g.get(k) == row["args"][k]
+                                for k in ("mapId", "x", "y", "name")
+                            )
+                            for g in a["goals"]
+                        ),
+                        "请把指定角色的地图、坐标、名称加入验收目标。",
+                    )
+            for edit in dialogue_rows(j.get("work", [])):
+                fields = {k: v for k, v in edit.items() if k != "oldText"}
+                check(
+                    any(
+                        g["kind"] == "dialogue"
+                        and all(g.get(k) == v for k, v in fields.items())
+                        for g in a["goals"]
+                    ),
+                    "验收目标需覆盖所有指定对白，核对事件、页、行与新内容。",
+                )
             j["goals"] = a["goals"]
             return dict(goals=j["goals"])
         if name in LIVE:
@@ -500,11 +750,18 @@ class Turn:
                         "找到多个同名事件，请先确认地图和事件编号。",
                     )
                 ref = intent.get("subject")
-                if name == "revise_dialogue" and ref and not intent.get("createNpc"):
+                if (
+                    name == "revise_dialogue"
+                    and ref
+                    and not intent.get("createNpc")
+                    and len(intent.get("matches", [])) <= 1
+                ):
                     check(
                         (a["mapId"], a["eventId"]) == (ref["mapId"], ref["eventId"]),
                         "对白目标与指定事件不一致，请核对地图和事件编号。",
                     )
+            if not j["assignment"]:
+                edit_guard(intent, j.get("work", []), name, a)
             check(
                 j["goals"] or (j["assignment"] or {}).get("checks"),
                 "先调用 set_goals 登记可检查的目标，再修改工程。",
@@ -517,7 +774,24 @@ class Turn:
             )
             if name == "draft_plugin":
                 check(self.b.get("allowPlugin"), "插件需要单独授权。")
-            result = tool(p, name, a)
+            candidate = p.fork()
+            result = tool(candidate, name, a)
+            if name == "revise_dialogue":
+                from .review import goal_met
+
+                check(
+                    goal_met(candidate, dict(a, kind="dialogue")),
+                    "回读对白不匹配，已撤回此次操作。",
+                )
+            if name == "draft_event" and any(
+                r["tool"] == name for r in j.get("work", [])
+            ):
+                from .taskplan import npc_present
+
+                check(
+                    npc_present(candidate, a), "角色页与指定对白不符，已撤回此次操作。"
+                )
+            self.p = candidate
             entry = dict(taskId=j["id"], name=name, args=a)
             if name == "draft_forge_character":
                 entry.update(
@@ -570,6 +844,20 @@ class Turn:
                 reason=result["error"],
             )
         )
+        if (
+            name == "inspect_map"
+            and not r.get("error")
+            and any(
+                row.get("transfer")
+                and all(a.get(k) == v for k, v in row["args"].items())
+                for row in j.get("work", [])
+            )
+        ):
+            from .taskplan import transfer_result
+
+            detail = await asyncio.to_thread(transfer_result, self.p, a)
+            r["landingOK"] = detail["complete"]
+            result = dict(landing=detail, **result)
         j["evidence"].append(r)
         if name in LIVE:
             j.setdefault("plays", []).append(
@@ -598,9 +886,7 @@ class Turn:
             dict(
                 role="tool",
                 tool_call_id=call["id"],
-                content=data[:14000]
-                if len(data) <= 14000
-                else data[:13800] + "\n… 结果过长，请缩小范围。",
+                content=data if len(data) <= 14000 else dump(compact(result, 13800)),
             )
         )
         if observe(j, name, a, result):
@@ -624,6 +910,7 @@ class Turn:
             content=error or j["answer"],
             trace=j["trace"],
             subject=j.get("understanding", {}).get("subject"),
+            targets=j.get("understanding", {}).get("matches", []),
             todos=j.get("todos", []),
             readings=j["readings"],
             timeline=j["timeline"],
@@ -659,6 +946,22 @@ class Turn:
 
     def finish(self, stamp):
         check(self.p.stamp() == stamp, "任务期间工程已变化，本轮草稿未提交。")
+        changes = dialogue_rows(self.j.get("work", []))
+        if len(self.j["log"]) > self.base and (
+            self.j.get("readOnly")
+            or (
+                len(changes) > 1
+                and any(
+                    check_row(self.p, dict(tool="revise_dialogue", args=a), [])
+                    != "done"
+                    for a in changes
+                )
+            )
+        ):
+            self.p = self.e.project.fork()
+            self.j["log"] = self.j["log"][: self.base]
+            self.j["issues"].append("本轮修改已撤回。")
+            self.j["answer"] += "\n本轮修改已撤回。"
         findings = (
             self.p.findings(self.e.project) if len(self.j["log"]) > self.base else []
         )

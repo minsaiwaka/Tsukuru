@@ -6,6 +6,13 @@
 
 [← Tsukuru](README.md)
 
+## 0.11.3-r2 · Preview
+
+- Ask about multiple events in order, including cross-map IDs. Follow up with “the second one” or specify a page. An unavailable event stays unresolved.
+- Preview several dialogue edits together, stage the batch and undo it in one step. Compare basic battles across levels using a specified class, enemy and trial count.
+- Model turns gather scoped project evidence before answering. After an edit, checks use the current draft. Multi-domain tool selection, in-flight corrections and long conversations keep tool calls paired with results.
+- Sprite Forge remains optional. [Agent verification](docs/validation.md)
+
 ## 0.11.3 · Preview
 
 - **Studio → Sprite Forge** is an optional MV/MZ workshop. Pick from four original presets, change hair, outfit, accessories and colours, or import artwork. The existing character tool remains the default.

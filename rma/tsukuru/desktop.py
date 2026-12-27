@@ -1636,13 +1636,101 @@ def launch(project="", demo=False, qa=None):
                         check(w.editor.sprite.currentData() == "$mage", "Use sprite")
                         w.editor.reject()
                         check(not ws.log and not e.project.assets, "Cancel NPC")
+                        w.locale.setCurrentIndex(0)
+                        w.change_locale()
+                        w.new_task()
+                    if n == 32:
+                        w.prompt.setPlainText(
+                            "先查报刊亭怎么走，再看看旧路标的传送落点。"
+                        )
+                        w.submit_prompt()
+                    if n == 33:
+                        check(
+                            "最短 6 步" in w.chat.toPlainText()
+                            and "地图不存在" in w.chat.toPlainText(),
+                            "Two scoped checks",
+                        )
+                        w.prompt.setPlainText("第一个的台词呢？")
+                        w.submit_prompt()
+                    if n == 34:
+                        check(
+                            ws.messages[-1].get("subject", {}).get("eventId") == 1
+                            and "晚报" in ws.messages[-1]["content"],
+                            "Ordinal follow-up",
+                        )
+                        w.prompt.setPlainText(
+                            "对比职业 1 对敌人 1 在 5 级和 10 级的胜率，各 100 场。"
+                        )
+                        w.submit_prompt()
+                    if n == 35:
+                        check(
+                            ws.messages[-1]["content"].count("胜率") == 2,
+                            "Battle comparison",
+                        )
+                        check(
+                            w.grab().save(str(path / "agent-zh.png")),
+                            "Agent screenshot",
+                        )
+                        w.action(
+                            "manual",
+                            method="draft_event",
+                            args=dict(
+                                type="npc",
+                                mapId=2,
+                                x=8,
+                                y=8,
+                                name="小夏",
+                                text="早上好。",
+                                repeatText="好些了吗？",
+                            ),
+                        )
+                    if n == 36:
+                        w.prompt.setPlainText(
+                            "把报刊亭的台词改成「明天见。」，把小夏的回访对白改成「保重。」"
+                        )
+                        w.submit_prompt()
+                    if n == 37:
+                        check(
+                            w.links[-1][0]["op"] == "batch" and len(ws.log) == 1,
+                            "Batch preview",
+                        )
+                        w.follow_link(QUrl("action:" + str(len(w.links) - 1)))
+                    if n == 38:
+                        check(
+                            len(ws.log) == 3
+                            and ws.log[-2]["taskId"] == ws.log[-1]["taskId"],
+                            "Batch draft",
+                        )
+                        check(
+                            e.project.event(2, 1)["pages"][1]["list"][1]["parameters"][
+                                0
+                            ]
+                            == "保重。",
+                            "Revisit page",
+                        )
+                        w.action("undo")
+                    if n == 39:
+                        check(
+                            len(ws.log) == 1
+                            and e.project.event(1, 1)["pages"][0]["list"][1][
+                                "parameters"
+                            ][0]
+                            == "晚报已经卖完了。",
+                            "Batch undo",
+                        )
+                        w.action("undo")
+                    if n == 40:
+                        check(
+                            not ws.log and e.project.map(2)["events"] == [None],
+                            "Previous draft",
+                        )
                         (path / "check.json").write_text(
                             dump(
                                 dict(
                                     version=__version__,
                                     ok=True,
                                     engine="Python",
-                                    checks=42,
+                                    checks=51,
                                 )
                             ),
                             "utf8",

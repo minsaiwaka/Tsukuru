@@ -5,6 +5,7 @@ todo.py (MIT, LangChain, Inc.). Loop detection adapted from OpenHands SDK's
 stuck_detector.py (MIT, 2026 OpenHands contributors). See THIRD_PARTY_NOTICES.md.
 """
 
+from itertools import zip_longest
 import json
 import re
 
@@ -36,7 +37,7 @@ PATTERNS = {
     "event": r"事件|奖励|重复|分支|选项|回访|开关|变量|金币|扣款|卡死|触发|再聊|再对话|npc|event|reward|repeat|switch|variable|branch|gold|choice",
     "map": r"地图|图块|图层|地形|区域|通行|构图|map|tile|layer|terrain",
     "quest": r"支线|任务链|委托|剧情任务|交付任务|quest",
-    "battle": r"战斗|敌人|胜率|职业|经验值|技能|成长|装备|经济|商店|battle|skill|enemy|econom|level|combat",
+    "battle": r"战斗|敌人|胜率|职业|经验值|技能|成长|装备|经济|商店|battle|skill|enemy|econom|level|combat|win rate",
     "assets": r"素材|行走图|插件|立绘|音乐|图片|贴图|sprite|asset|image|plugin|music",
     "live": r"试玩|实机|playtest|live test",
     "plan": r"计划|企划|阶段|设计文档|制作流程|plan|milestone|roadmap",
@@ -84,14 +85,17 @@ def shortlist(defs, job, reduced=False):
     # Required and explicitly selected tools don't consume the inferred budget.
     required = (job["assignment"] or {}).get("requires", [])
     fixed = set(CORE + required + job["selected"])
+    fixed.update(r["tool"] for r in job.get("work", []))
     if job.get("readOnly"):
         defs = {k: v for k, v in defs.items() if not restricted(k)}
     groups = job.get("understanding", {}).get("intents", [])
     if not groups:
         groups = ["event", "dialogue", "route", "plan"]
-    preferred = [
-        n for k in groups for n in GROUPS[k].split() if n in defs and n not in fixed
+    # Interleave domains. A long group must not crowd out a later request.
+    pools = [
+        [n for n in GROUPS[k].split() if n in defs and n not in fixed] for k in groups
     ]
+    preferred = [n for rank in zip_longest(*pools) for n in rank if n]
     selected = select_names(preferred, defs, 4 if reduced else 24)
     return [d for k, d in defs.items() if k in selected or k in fixed]
 

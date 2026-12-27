@@ -232,6 +232,17 @@ class Engine:
             )
         if op == "record":
             return self.record(p, **d)
+        if op == "batch":
+            from .taskplan import stage_dialogues
+
+            entries = d["log"][len(p.edits) :]
+            check(
+                all(x["name"] == "revise_dialogue" for x in entries), "请核对对白修改。"
+            )
+            candidate = stage_dialogues(p, [x["args"] for x in entries])
+            result = self.record(candidate, **d)
+            self.project = candidate
+            return result
         if op in ("commit", "retarget", "manual"):
             if op != "commit":
                 candidate = p.fork()
@@ -396,7 +407,7 @@ class Engine:
         if op == "shrink":
             return t.shrink()
         if op == "prepare":
-            return t.prepare()
+            return await t.prepare_request()
         if op == "next":
             return await t.next()
         if op == "notify":

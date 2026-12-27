@@ -8,6 +8,14 @@ from .events import explore
 from .review import references
 from .routes import inspect
 from .store import check
+from .taskplan import (
+    battle_args,
+    EDIT,
+    REPLACEMENT,
+    replacement,
+    stage_dialogues,
+    units,
+)
 from .transfers import review_transfers
 from .understand import DEMO, QUOTES, brief, event_ref, fold, understand, valid_ref
 
@@ -65,6 +73,7 @@ def ask(
         return DEMO.get(s, s) if en and p.demo else s
 
     data = understand(p, text, aliases, history, selected)
+    text = data.get("positiveText", text)
     q = fold(QUOTES.sub(" ", text))
     kinds = data["intents"]
     readonly = data["readOnly"]
@@ -89,12 +98,22 @@ def ask(
 
     mids = data["mapIds"]
     mid = mids[0] if mids else p.focus
+    if data.get("unresolvedStep"):
+        lines.append(tr("请确认这一步的目标事件。", "Specify the event for this step."))
+        lines.append(data["unresolvedStep"])
+        return finish()
     if data.get("missingMaps"):
         missing = data["missingMaps"]
         lines.append(tr(f"找不到地图 {missing[0]}。", f"Map {missing[0]} is missing."))
         add("review_transfers", "检查传送", "Check transfers")
         return finish()
     if data.get("missingEvent"):
+        if data.get("missingTargets"):
+            lines.append(
+                " · ".join(
+                    "M{mapId} E{eventId}".format(**r) for r in data["missingTargets"]
+                )
+            )
         lines.append(tr("没有找到指定编号的事件。", "No such event on this map."))
         choices([event_ref(p, mid, e) for e in filter(None, p.map(mid)["events"])])
         return finish()
@@ -158,6 +177,79 @@ def ask(
     if choice is not None:
         check(valid_ref(p, choice), "事件已变化，请重新查询。")
         ref = brief(p, choice)
+    elif data.get("multiple"):
+        steps = units(data, text)
+        result["targets"] = data["matches"]
+        edits = []
+        incomplete = False
+        for step in steps:
+            target = step.get("ref")
+            raw = step["text"]
+            if target and not readonly and EDIT.search(QUOTES.sub(" ", raw)):
+                a = replacement(p, target, raw)
+                if a and a["text"] != a["oldText"]:
+                    edits.append(a)
+                    lines.append(event_title(target) + f"   P{a['page']} L{a['line']}")
+                    lines.append(f"“{a['oldText']}” → “{a['text']}”")
+                elif a:
+                    lines.append(
+                        event_title(target) + tr("   内容相同", "   Unchanged")
+                    )
+                else:
+                    lines.append(
+                        event_title(target)
+                        + tr(
+                            "   请指定页码或原对白。",
+                            "   Specify the page or original dialogue.",
+                        )
+                    )
+                    incomplete = True
+                continue
+            part = ask(
+                p,
+                step.get("shared", raw),
+                language=language,
+                aliases=aliases,
+                choice=target,
+            )
+            lines.append(part["content"])
+            if target:
+                add(
+                    "locate",
+                    target["name"] + " · 定位",
+                    display(target["name"]) + " · Locate",
+                    ref=target,
+                )
+            else:
+                actions.extend(
+                    a
+                    for a in part["actions"]
+                    if a["op"] not in ("new", "edit", "forge", "batch")
+                )
+        if edits and not incomplete:
+            if len(edits) > 1:
+                try:
+                    stage_dialogues(p, edits)
+                except ValueError as exc:
+                    lines.append(str(exc))
+                else:
+                    add(
+                        "batch",
+                        f"将 {len(edits)} 处修改加入草稿",
+                        f"Stage {len(edits)} dialogue edits",
+                        edits=edits,
+                    )
+            else:
+                a = edits[0]
+                item = event_ref(p, a["mapId"], p.event(a["mapId"], a["eventId"]))
+                add(
+                    "edit",
+                    "预览对白修改",
+                    "Preview dialogue edit",
+                    ref=item,
+                    fields=dict(text=a["text"], page=a["page"], line=a["line"]),
+                )
+        return finish()
     elif (
         data.get("ambiguous")
         and 2 <= data["matchCount"] <= 4
@@ -165,6 +257,7 @@ def ask(
         and re.search(r"和|与|、|以及|还有|\band\b", q)
         and not re.search(r"改|换|编辑|修复|edit|change|rewrite|replace", q)
     ):
+        result["targets"] = data["matches"]
         for target in data["matches"]:
             part = ask(p, text, language=language, aliases=aliases, choice=target)
             lines.append(part["content"])
@@ -182,6 +275,7 @@ def ask(
                 f"{data['matchCount']} matching events. Choose one.",
             )
         )
+        result["targets"] = data["matches"]
         choices(data["matches"])
         return finish()
     if ref:
@@ -296,16 +390,30 @@ def ask(
             detail["dialogue"]
             and not readonly
             and re.search(
-                r"修改|改为|改成|换成|替换|换掉|改一下|编辑|change|replace|edit|rewrite",
+                r"修改|改为|改成|改.{0,28}(?:对白|台词)|换成|替换|换掉|改一下|编辑|change|replace|edit|rewrite|update",
                 q,
             )
         ):
             values = fields(text)
+            literal = REPLACEMENT.search(text)
             if not re.search(r"改成|改为|换成|替换为|\bto\b|\bwith\b", q):
                 values.pop("text", None)
             quotes = QUOTES.findall(text)
             if quotes and (len(quotes) > 1 or "text" not in values):
                 values["find"] = quotes[0]
+            if literal:
+                proposed = replacement(p, ref, text)
+                if proposed:
+                    values.update(
+                        text=proposed["text"],
+                        page=proposed["page"],
+                        line=proposed["line"],
+                    )
+                else:
+                    values.pop("text", None)
+                    lines.append(
+                        tr("请核对要修改的对白。", "Check the dialogue to edit.")
+                    )
             add("edit", "预览对白修改", "Preview dialogue edit", ref=ref, fields=values)
         add("locate", "地图定位", "Show on map", ref=ref)
         if detail["activePage"]:
@@ -386,7 +494,60 @@ def ask(
             )
             add("audit", "工程报告", "Project report")
         return finish()
+    if (
+        mids
+        and not data["matches"]
+        and re.search(r"检查|核对|验证|验收|check|review|verify", q)
+    ):
+        from .taskplan import plan
+        from .catalog import tool
+
+        checks, _ = plan(p, data, text)
+        for row in checks:
+            if row["tool"] not in ("review_events", "review_layers"):
+                continue
+            key = row["args"]["mapId"]
+            report = tool(p, row["tool"], row["args"])
+            title = f"M{key:03}   {display(p.name(key))}"
+            kind = (
+                tr("事件", "Events")
+                if row["tool"] == "review_events"
+                else tr("图层", "Layers")
+            )
+            n = report["count"]
+            lines.append(
+                f"{title}   ·   {kind}   " + tr(f"{n} 项待核查", f"{n} to review")
+            )
+            add(row["tool"], title + " · " + kind, title + " · " + kind, mapId=key)
+        if lines:
+            return finish()
     if "battle" in kinds:
+        trials = battle_args(q)
+        if trials:
+            from .catalog import tool
+
+            for args in trials:
+                try:
+                    r = tool(p, "battle_trials", args)
+                except (ValueError, IndexError, KeyError, TypeError):
+                    lines.append(
+                        tr("请核对职业、敌人和等级。", "Check class, enemy and level.")
+                    )
+                    break
+                lines.append(
+                    tr(
+                        f"职业 {args['classId']} · {args['level']} 级 · 敌人 {args['enemyId']} · {r['trials']} 场",
+                        f"Class {args['classId']} · Lv. {args['level']} · Enemy {args['enemyId']} · {r['trials']} trials",
+                    )
+                )
+                lines.append(
+                    tr(
+                        f"胜率 {r['winRate']:.1%} · 回合中位数 {r['medianTurns']} · 超时 {r['timeouts']}",
+                        f"Win rate {r['winRate']:.1%} · Median turns {r['medianTurns']} · Timeouts {r['timeouts']}",
+                    )
+                )
+            add("battle", "战斗与经济", "Battle & economy")
+            return finish()
         lines.append(
             tr(
                 "选择职业、敌人和等级，模拟胜率、回合数和收益。",

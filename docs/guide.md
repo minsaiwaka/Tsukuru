@@ -25,6 +25,14 @@ Choose **Local assistant** below the prompt. English and Chinese project queries
 
 For multi-step model tasks, the assistant can show a checklist and request extra tools. A request such as “Check only, do not edit” blocks writes for that turn. Repeated calls with unchanged results trigger a correction and then a stop if the loop continues.
 
+## Multi-step tasks
+
+Try “Check the route to M1E1 and then check the transfer at M1E2.” Follow up with “What does the first one say?” Name each event and quote its new dialogue to stage multiple edits as one undoable batch. Specify the page number or quote the old text if an event has several dialogue blocks.
+
+To compare basic battle outcomes, ask “Compare class 1 vs enemy 1 at level 5 and level 10, 100 trials each.” The assistant reports win rate, median turns and timeouts.
+
+With a model connected, the agent runs scoped project checks and rechecks the current draft after edits. A read-only correction during a task rolls back edits from that turn, leaving earlier drafts intact.
+
 ## Optional Sprite Forge
 
 For MV and MZ, open **Studio → Sprite Forge** or select **Forge** in the NPC editor. The workshop runs locally. Choose an original preset, adjust hair, clothing, accessories and colours, or import an existing sheet. Preview each direction at the selected rate. The default cycle plays centre, right, centre, left at 150 ms per step.
