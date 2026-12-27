@@ -6,6 +6,12 @@
 
 [← Tsukuru](README.md)
 
+## 0.11.4 · Preview
+
+- Ask about different events in the same turn, combine a route check with a transfer edit, and refer back to a previous task when its sources are still current.
+- For a specified transfer or enemy stat, the agent checks the requested target against the draft. Stat edits preserve the rest of the enemy record.
+- Incorrect claims about routes, landings and values trigger a correction. A change of target discards superseded drafts from the current turn. [Validation results](docs/validation.md)
+
 ## 0.11.3-r2 · Preview
 
 - Ask about multiple events in order, including cross-map IDs. Follow up with “the second one” or specify a page. An unavailable event stays unresolved.

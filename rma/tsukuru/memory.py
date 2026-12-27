@@ -22,6 +22,9 @@ def rank(query, documents):
     """BM25 ranking, with short CJK n-grams and exact identifier matching."""
     terms = set(tokens(query))
     for group in (
+        ("路线", "路程", "几步", "多少格", "怎么走"),
+        ("传送", "落点", "送到", "目的地"),
+        ("血量", "生命值", "生命上限"),
         ("车票", "乘车凭证", "乘车券"),
         ("金币", "金钱", "货币"),
         ("传送", "场所移动", "转移玩家"),

@@ -155,6 +155,10 @@ class Engine:
             p = self.load(d.get("root", ""), focus=d.get("focus"))
             return p.info() if self.standalone else p.view()
         if op == "ask":
+            from .run_context import live_history
+
+            if d.get("history"):
+                d = dict(d, history=live_history(p, d["history"]))
             return await asyncio.to_thread(
                 ask, p, aliases=self.book.data["aliases"] if self.book else (), **d
             )

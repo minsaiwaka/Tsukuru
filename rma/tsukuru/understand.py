@@ -5,6 +5,14 @@ from unicodedata import normalize
 
 from .orchestration import READ_ONLY, intents
 from .project import active, at
+from .semantics import (
+    EDIT,
+    REPLACEMENT,
+    QUOTES,
+    REPLACE_VERB,
+    source_and_destination,
+    reference_ids,
+)
 
 DEMO = {
     "雾镇手记": "Fogtown Journal",
@@ -22,13 +30,12 @@ MAP = re.compile(
 EVENT = re.compile(
     r"(?:事件|イベント|이벤트|\bevent|(?<![a-z])e)\s*#?\s*(\d+)|(\d+)\s*号事件", re.I
 )
-QUOTES = re.compile(r'["“「『《](.*?)["”」』》]', re.S)
 NPC = re.compile(
     r"(?:新增|添加|创建|新建|放置|放个|加个|加一个|放一个|安排|create|add|place).{0,55}(?:npc|角色|人物|商人|店员|售票员|村民|守卫|护士|事件)",
     re.I,
 )
 FOLLOW = re.compile(
-    r"它|他|她|这个|选中|当前事件|selected|该事件|刚才|上一个|那里|那里呢|接着|再看|那边|\b(?:it|its|that|him|her|there|this|again)\b",
+    r"它|他|她|上次|上一轮|上个会话|last (?:task|session|time)|这个|选中|当前事件|selected|该事件|刚才|上一个|那里|那里呢|接着|再看|那边|\b(?:it|its|that|him|her|there|this|again)\b",
     re.I,
 )
 
@@ -107,9 +114,7 @@ def _resolve(p, text, aliases=(), history=(), selected=None):
     # Replacement text must never become a target or a new instruction.
     unquoted = QUOTES.sub(" ", q)
     subject = re.split(
-        r'(?:改成|改为|换成|替换为|替换成|对白为|台词为|\bto\b|\bwith\b|\bsaying\b)\s*[:：]?\s*(?=[「『“"])',
-        q,
-        maxsplit=1,
+        r"(?:\bsaying\b|" + REPLACE_VERB + r')\s*[:：]?\s*(?=[「『“"])', q, maxsplit=1
     )[0]
     groups = intents(unquoted)
     create = bool(NPC.search(unquoted))
@@ -190,14 +195,17 @@ def _resolve(p, text, aliases=(), history=(), selected=None):
                 scores.append((3 if s == key else 2, len(s)))
         return max(scores, default=(0, 0))
 
-    maps = numbers(MAP, unquoted)
-    ids = numbers(EVENT, unquoted)
+    source, destination = source_and_destination(unquoted)
+    if destination is not None:
+        subject = source
+    maps = numbers(MAP, source)
+    ids = numbers(EVENT, source)
     pairs = []
     if ids and maps:
         current = None
-        tokens = [(i.start(), "map", int(i[1] or i[2])) for i in MAP.finditer(unquoted)]
+        tokens = [(i.start(), "map", int(i[1] or i[2])) for i in MAP.finditer(source)]
         tokens += [
-            (i.start(), "event", int(i[1] or i[2])) for i in EVENT.finditer(unquoted)
+            (i.start(), "event", int(i[1] or i[2])) for i in EVENT.finditer(source)
         ]
         for _, kind, number in sorted(tokens):
             if kind == "map":
@@ -249,7 +257,7 @@ def _resolve(p, text, aliases=(), history=(), selected=None):
                     partial.append(event_ref(p, mid, e))
     if maps and named and not ids:
         within = [pair for pair in named if pair[1]["mapId"] in maps]
-        if within or "transfer" not in groups and not create:
+        if within or destination is not None or "transfer" not in groups and not create:
             named = within
     if ids:
         expected = pairs or [(p.focus, eid) for eid in ids]
@@ -282,6 +290,15 @@ def _resolve(p, text, aliases=(), history=(), selected=None):
         follow = (
             result.get("ordinal")
             or bool(FOLLOW.search(unquoted))
+            or (
+                destination is not None
+                and bool(
+                    re.fullmatch(
+                        r"(?:不对[, ]*|请|把|将|改一下|这次|正确的|还是|应该|再|的|传送|落点|目标|坐标|改成|改为|is|the|destination|landing| )+",
+                        source,
+                    )
+                )
+            )
             or bool(
                 re.fullmatch(
                     r"(?:那|再|然后|看下|看看|查看|检查|再查|再看看|查一下)?(?:怎么走|路线|台词|对白|奖励|分支|回访|会重复收费吗|说什么|怎么去|几步|在哪|dialogue|route|rewards?)(?:呢|吗)?[?？。! ]*",
@@ -337,16 +354,8 @@ SEPARATOR = re.compile(
     r"[，,；;。！？!?\n]+|然后|接着|随后|再(?=查|看|把|检查|验证|确认|将|改)|以及|和|与|、|\b(?:and then|then|and)\b",
     re.I,
 )
-EDIT = re.compile(
-    r"修改|改为|改成|换成|替换|换掉|改一下|编辑|改写|改.{0,28}(?:对白|台词)|\b(?:change|replace|edit|rewrite|update)\b",
-    re.I,
-)
 PRESERVE = re.compile(
     r"^(?:其余|其他|但|并|请|也|都|先|只)*\s*(?:不要|别|不许|禁止|不能|不|无需|不用).{0,4}(?:动|改|编辑|碰)|^(?:don't|do not|never)\s+(?:touch|edit|change|modify)\b",
-    re.I,
-)
-REPLACEMENT = re.compile(
-    r'(?:改成|改为|换成|替换为|替换成|对白为|台词为|\bto\b|\bwith\b)\s*[:：]?\s*[「“"『]([^”」"』]+)',
     re.I,
 )
 
@@ -393,6 +402,22 @@ def understand(p, text, aliases=(), history=(), selected=None):
         return base
     # A protection on another object must never become a new edit target.
     protected = [s for s in parts if PRESERVE.search(fold(QUOTES.sub(" ", s)))]
+    if (
+        protected
+        and base["readOnly"]
+        and not any(
+            EDIT.search(QUOTES.sub(" ", s)) for s in parts if s not in protected
+        )
+    ):
+        # A global read-only qualifier is not another task.
+        parts = [
+            s
+            for s in parts
+            if s not in protected or _resolve(p, s, aliases).get("matches")
+        ]
+        if len(parts) < 2 or any(s in protected for s in parts):
+            return base
+        protected = []
     if protected:
         positive = [s for s in parts if s not in protected]
         if len(positive) != 1 or not EDIT.search(QUOTES.sub(" ", positive[0])):
@@ -434,7 +459,9 @@ def understand(p, text, aliases=(), history=(), selected=None):
         and len(list(REPLACEMENT.finditer(text))) < 2
         and not base.get("missingTargets")
         and not re.search(
-            r"开关|变量|全工程|all maps|variable|switch", QUOTES.sub(" ", text), re.I
+            r"开关|变量|全工程|all maps|variable|switch|胜率|win rate",
+            QUOTES.sub(" ", text),
+            re.I,
         )
     ):
         return base
@@ -442,6 +469,14 @@ def understand(p, text, aliases=(), history=(), selected=None):
     prev = None
     for part in parts:
         words = fold(QUOTES.sub(" ", part))
+        if records and re.fullmatch(
+            r"(?:仅|先|只|请|做成|保存为|生成|创建|做|加入|保留为|产出|提交)*(?:一份)?草稿"
+            r"|(?:简单|简短|简要|直接|最后|请|用一句话)*(?:答复|报告|回复|回答|说明|汇报)(?:步数|新旧|改后|原有|交互站位|目的地|落点|坐标|修改结果|结果|和|及|与|、)*"
+            r"|(?:交互站位|改后落点|新落点|最短步数|步数|改后坐标)"
+            r"|(?:核对|检查|确认)(?:坐标|数值|结果)?后(?:简短|简单|直接|简要)?(?:回复|回答|答复)",
+            words,
+        ):
+            continue
         if words in (
             "先",
             "请",
@@ -490,11 +525,34 @@ def understand(p, text, aliases=(), history=(), selected=None):
             )
         ):
             ref = prev
+        if (
+            not ref
+            and prev
+            and not sub["matches"]
+            and re.match(
+                r"^(?:那个|该|它的|这个|其|这个事件的|the same |that )(?:传送|落点|奖励|路线|对白|路径|目标|route|landing|reward)",
+                words,
+                re.I,
+            )
+        ):
+            ref = prev
+        if (
+            not ref
+            and records
+            and "battle" in records[-1]["intents"]
+            and re.fullmatch(r"各?\s*\d+\s*(?:场|次|trials|runs)", words)
+        ):
+            records[-1]["text"] += "，" + part
+            continue
         if not ref and not (
             not sub["matches"]
-            and re.search(
-                r"(?:开关|变量|switch|variable)\s*#?\s*\d+|(?:项目|工程|全地图|all maps|project).*(?:检查|传送|transfer|audit)|检查(?:工程|项目|传送)|查传送|check transfers",
-                words,
+            and (
+                reference_ids(words)
+                or "battle" in sub["intents"]
+                or re.search(
+                    r"(?:项目|工程|全地图|all maps|project).*(?:检查|传送|transfer|audit)|检查(?:工程|项目|传送)|查传送|check transfers",
+                    words,
+                )
             )
         ):
             if len(REPLACEMENT.findall(text)) >= 2:
@@ -508,6 +566,33 @@ def understand(p, text, aliases=(), history=(), selected=None):
                 k: ref[k] for k in ("mapId", "eventId", "name", "mapName", "x", "y")
             }
         records.append(rec)
+    if len(records) < 2:
+        return base
+    merged = []
+    for rec in records:
+        if (
+            merged
+            and rec["intents"] == ["battle"]
+            and merged[-1]["intents"] == ["battle"]
+            and not rec.get("ref")
+            and not merged[-1].get("ref")
+        ):
+            merged[-1]["text"] += "，" + rec["text"]
+        elif (
+            merged
+            and rec.get("ref")
+            and rec["ref"] == merged[-1].get("ref")
+            and not any(
+                EDIT.search(QUOTES.sub(" ", v["text"])) for v in (rec, merged[-1])
+            )
+        ):
+            merged[-1]["text"] += "，" + rec["text"]
+            merged[-1]["intents"] = list(
+                dict.fromkeys(merged[-1]["intents"] + rec["intents"])
+            )
+        else:
+            merged.append(rec)
+    records = merged
     if len(records) < 2:
         return base
     # A shared predicate applies to the preceding list of bare names.

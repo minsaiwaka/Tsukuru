@@ -521,6 +521,25 @@ def edit(p, name, a):
         )
         rows[i : i + 1] = [row]
         return row["name"]
+    if name == "patch_enemy_params":
+        # A replayable, internal patch. Leave drops, graphics, notes, AI and
+        # traits byte-for-byte equivalent in the project data.
+        enemy = at(p.edit_db("Enemies"), a["enemyId"])
+        check(
+            enemy
+            and enemy["id"] == a["enemyId"]
+            and enemy["name"] == a["name"]
+            and enemy["params"] == a["before"],
+            "敌人数据已变化。",
+        )
+        check(
+            len(a["params"]) == 8
+            and all(type(v) is int and v >= 0 for v in a["params"])
+            and a["params"][0] > 0,
+            "敌人参数无效。",
+        )
+        enemy["params"] = a["params"][:]
+        return f"{enemy['name']} · {a['before']} → {a['params']}"
     if name == "draft_foe":
         rows = p.edit_db("Enemies")
         i = a.get("enemyId", len(rows))

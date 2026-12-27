@@ -33,6 +33,8 @@ To compare basic battle outcomes, ask “Compare class 1 vs enemy 1 at level 5 a
 
 With a model connected, the agent runs scoped project checks and rechecks the current draft after edits. A read-only correction during a task rolls back edits from that turn, leaving earlier drafts intact.
 
+Try “Change the transfer at M1E2 to map 2 (8,8)” or “Set enemy 1 HP to 500.” The agent checks the target against the draft. Landing checks use the initial map state. Review the diff before writing to the project. If the source files for a previous task have changed, specify the event again.
+
 ## Optional Sprite Forge
 
 For MV and MZ, open **Studio → Sprite Forge** or select **Forge** in the NPC editor. The workshop runs locally. Choose an original preset, adjust hair, clothing, accessories and colours, or import an existing sheet. Preview each direction at the selected rate. The default cycle plays centre, right, centre, left at 150 ms per step.

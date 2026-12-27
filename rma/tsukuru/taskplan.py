@@ -5,8 +5,25 @@ in openai-agents-python (MIT). See THIRD_PARTY_NOTICES.md.
 """
 
 import re
-from .understand import QUOTES, EDIT, REPLACEMENT, dialogue_blocks, fold
+from .understand import dialogue_blocks, fold
+from .semantics import (
+    QUOTES,
+    EDIT,
+    REPLACEMENT,
+    CLASS,
+    ENEMY,
+    level_list,
+    reference_ids,
+)
 from .store import check
+from .contracts import (
+    QUESTION,
+    Unresolved,
+    enemy_contract,
+    transfer_contract,
+    matching_edit,
+)
+from .review import goal_met
 
 VERIFY = re.compile(
     r"验收|确认.*(?:无误|正常|问题|通过)|验证|\b(?:verify|validate)\b", re.I
@@ -16,7 +33,7 @@ REVISIT = re.compile(
     re.I,
 )
 WRITE = re.compile(
-    r"新增|创建|新建|加一个|放一个|添加|插入|删除|重做|优化|修复|修正|调整|生成|制作|设计|放置|写入|设置|改|换|编辑|替换|补上|做个|做一|安排|\b(?:add|create|modify|change|make|fix|write|design|edit|build|update|replace|place|remove|generate|draft|rewrite)\b",
+    r"新增|创建|新建|加一个|放一个|添加|插入|删除|重做|优化|修好|修复|修正|调高|调低|提高|降低|调整|生成|制作|设计|放置|写入|设置|改|换|编辑|替换|补上|做个|做一|安排|\b(?:add|create|modify|change|set|raise|reduce|move|repair|make|fix|write|design|edit|build|update|replace|place|remove|generate|draft|rewrite)\b",
     re.I,
 )
 QUERY = re.compile(
@@ -88,8 +105,14 @@ def plan(p, data, text):
     rows = []
     words = fold(QUOTES.sub(" ", text))
     verify = bool(VERIFY.search(words))
-    readonly = data.get("readOnly") or bool(
-        QUERY.search(words) and not WRITE.search(words) and not data.get("createNpc")
+    readonly = (
+        data.get("readOnly")
+        or bool(QUESTION.match(words))
+        or bool(
+            QUERY.search(words)
+            and not WRITE.search(words)
+            and not data.get("createNpc")
+        )
     )
     if data.get("unresolvedStep"):
         return [], True
@@ -134,6 +157,19 @@ def plan(p, data, text):
         kinds = step["intents"]
         raw = step["text"]
         q = fold(QUOTES.sub(" ", step.get("shared", raw)))
+        dest = None
+        if not readonly:
+            try:
+                contract = enemy_contract(p, q) if "battle" in kinds else None
+                if contract:
+                    rows.append(contract)
+                if "transfer" in kinds:
+                    dest = transfer_contract(p, q, ref)
+                    if dest:
+                        rows.append(dest)
+            except Unresolved as exc:
+                data["unresolvedStep"] = str(exc)
+                return [], True
         if ref:
             args = dict(mapId=ref["mapId"], eventId=ref["eventId"])
             edit = None if readonly else replacement(p, ref, raw)
@@ -159,7 +195,7 @@ def plan(p, data, text):
             if REVISIT.search(q) and ("event" in kinds) and not (edit and not verify):
                 add("explore_event", args, verify=verify)
             if "transfer" in kinds:
-                add("inspect_map", args, verify=verify, transfer=True)
+                add("inspect_map", args, verify=verify or bool(dest), transfer=True)
             elif "dialogue" in kinds and not edit:
                 add("inspect_map", args, verify=verify)
             if (
@@ -179,29 +215,22 @@ def plan(p, data, text):
                 and not data.get("mapIds")
             ):
                 add("review_transfers", {}, verify=verify)
-            for k, n in re.findall(r"(开关|变量|switch|variable)\s*#?\s*(\d+)", q):
-                if 0 < int(n) and len(rows) < 12:
-                    add(
-                        "references",
-                        dict(
-                            kind="switch" if k in ("开关", "switch") else "variable",
-                            id=int(n),
-                        ),
-                        verify=verify,
-                    )
+            for kind, n in reference_ids(q):
+                add("references", dict(kind=kind, id=n), verify=verify)
             if (
                 re.search(r"检查工程|检查项目|工程检查|audit|check (the )?project", q)
-                and not "transfer" in kinds
+                and "transfer" not in kinds
             ):
                 add("audit", {}, verify=verify)
+        if "battle" in kinds:
+            for battle in battle_args(q):
+                add("battle_trials", battle, verify=verify)
     if not rows and not WRITE.search(words):
         for mid in data.get("mapIds", []):
             if re.search(r"图层|通行|地形|layers?|terrain", words):
                 add("review_layers", dict(mapId=mid), verify=verify)
             if "event" in data["intents"] and not data.get("matches"):
                 add("review_events", dict(mapId=mid), verify=verify)
-        for battle in battle_args(words):
-            add("battle_trials", battle, verify=verify)
     return rows, readonly
 
 
@@ -216,6 +245,7 @@ def edit_guard(data, rows, name, a):
         and not data.get("partial"),
         "目标不完整，请先核对地图和事件编号。",
     )
+    contract = matching_edit(rows, name, a)
     if name == "draft_event":
         for step in rows:
             if step["tool"] == "draft_event":
@@ -241,16 +271,23 @@ def edit_guard(data, rows, name, a):
             target(a) in {target(v) for v in data["matches"]},
             "修改目标与指定事件不一致，请核对地图和事件编号。",
         )
-    if changes and "eventId" in a and name in ("revise_dialogue", "revise_event"):
+    if (
+        changes
+        and "eventId" in a
+        and (name == "revise_dialogue" or (name == "revise_event" and not contract))
+    ):
         check(
             name == "revise_dialogue" and a in changes,
             "请用 revise_dialogue 按指定事件、页码、原文及新对白修改。",
         )
+    return contract
 
 
 def check_row(p, row, receipts):
     args = row["args"]
     name = row["tool"]
+    if row.get("goal"):
+        return "done" if goal_met(p, row["goal"]) else "missing"
     if name == "draft_event":
         return (
             "done"
@@ -264,8 +301,6 @@ def check_row(p, row, receipts):
             else "missing"
         )
     if name == "revise_dialogue":
-        from .review import goal_met
-
         if goal_met(p, dict(args, kind="dialogue")):
             return "done"
         return "missing"
@@ -306,6 +341,14 @@ def gaps(p, rows, receipts):
         )
         if "page" in a:
             where += f" P{a['page']} L{a['line']}"
+        if row.get("goal"):
+            if row["goal"]["kind"] == "transfer":
+                issues.append(
+                    f"请核对 {where} 的传送落点，目标为 M{a['toMap']} ({a['toX']}, {a['toY']})。"
+                )
+            else:
+                issues.append(f"敌人 {a['enemyId']} 的参数与要求不一致。")
+            continue
         issues.append(
             ("缺少本版本检查" if status == "missing" else "验证未通过")
             + " · "
@@ -350,9 +393,9 @@ def battle_args(text):
         re.I,
     ):
         return []
-    classes = re.findall(r"(?:职业|class)\s*#?\s*(\d+)", text, re.I)
-    enemies = re.findall(r"(?:敌人|敌方|enemy)\s*#?\s*(\d+)", text, re.I)
-    levels = re.findall(r"(?:等级|\blevel|\blv\.?)\s*(\d+)|(\d+)\s*级", text, re.I)
+    classes = CLASS.findall(text)
+    enemies = [a or b for a, b in ENEMY.findall(text)]
+    levels = level_list(text)
     counts = re.findall(r"(\d+)\s*(?:次|场|trials|runs)", text, re.I)
     if (
         len(classes) != 1
@@ -361,14 +404,11 @@ def battle_args(text):
         or len(counts) > 1
     ):
         return []
-    if any(
-        len(n) > 6 or not int(n)
-        for n in classes + enemies + counts + [x or y for x, y in levels]
-    ):
+    if any(len(n) > 6 or not int(n) for n in classes + enemies + counts + levels):
         return []
     if counts and not 10 <= int(counts[0]) <= 3000:
         return []
-    numbers = list(dict.fromkeys(int(x or y) for x, y in levels))
+    numbers = list(dict.fromkeys(int(n) for n in levels))
     if max(numbers) > 99:
         return []
     return [

@@ -47,6 +47,10 @@ def proof(p, evidence, goals=()):
         a = r["args"]
         if type(a.get("mapId")) is int:
             files.add(p.rel(a["mapId"]))
+        if r["tool"] == "route_trials" or r.get("fact", {}).get("landings"):
+            # Cross-map routes also depend on intermediate maps and landing tiles.
+            files.update(p.rel(mid) for mid in p.maps)
+            files.update(f for f in p.files if "Tilesets." in f or "System." in f)
         if r["tool"] == "review_events" and a.get("mapId") in p.maps:
             for e in p.design(a["mapId"])["events"]:
                 for page in e["pages"]:
@@ -177,6 +181,7 @@ class Book:
                     changes=m.get("changes", 0),
                     versions=m.get("versions", {}),
                     stage=m.get("stage") or {},
+                    targets=m.get("targets", [])[:12],
                     legacy="versions" not in m,
                 )
             )
@@ -457,6 +462,13 @@ class Book:
             drift = changed(p, item)
             if drift or item["legacy"]:
                 m.update(note="旧记录待核对 · " + item["title"], changed=drift)
+                m["stale"] = True
+            else:
+                m["stale"] = False
+                if item.get("targets"):
+                    from .understand import valid_ref
+
+                    m["targets"] = [v for v in item["targets"] if valid_ref(p, v)]
         facts = self.facts()
         current = facts["current"]
 

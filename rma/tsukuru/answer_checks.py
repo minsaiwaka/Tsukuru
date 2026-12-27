@@ -1,0 +1,478 @@
+"""Validate answers against current-revision observations.
+
+Based on the final-answer check lifecycle in Hugging Face smolagents
+(agents.py, Apache-2.0, Copyright 2024 The HuggingFace Inc. team) and
+Pydantic AI's output validator/retry flow (_output.py, MIT).
+Tsukuru changes: typed project observations, per-target checks, ordered
+feedback for corrections, and a hard stop on unresolved discrepancies.
+"""
+
+import re
+from .semantics import words, POINT
+from .understand import MAP
+from .contracts import PARAMS, STAT
+
+COUNT = re.compile(
+    r"(?<![\d.])(\d{1,8}|[零〇一二两三四五六七八九十百千]+)\s*(?:步|格|steps?\b|tiles?\b)",
+    re.I,
+)
+NUMERALS = "零一二三四五六七八九"
+BAD_MAP = re.compile(
+    r"不存在|未找到|无效|缺失|丢失|错误|未定义|找不到|未配置|无法|异常|missing|not found|invalid|doesn.t exist|does not exist",
+    re.I,
+)
+GOOD_MAP = re.compile(
+    r"(?:目标|目的|地图|传送|落点|状态|检查|验证|结果|map|transfer|landing|target).{0,24}?(?:存在|正常|可用|有效|无误|没问题|没有问题|无异常|无问题|可达|通过|成功|安全|exists?|valid|works?|ok|correct|fine|safe|passed)|(?:一切|全部|完全)正常|^正常[。! ]*$",
+    re.I,
+)
+
+
+def integer(value):
+    if value.isdigit():
+        return int(value)
+    total = unit = 0
+    for c in value.replace("两", "二").replace("〇", "零"):
+        if c in NUMERALS:
+            unit = NUMERALS.index(c)
+        else:
+            total += (unit or 1) * {"十": 10, "百": 100, "千": 1000}[c]
+            unit = 0
+    return total + unit
+
+
+def ground(receipt, result):
+    """Keep a small exact fact even if the provider view later gets compacted."""
+    if receipt.get("error"):
+        return
+    if receipt["tool"] == "route_trials":
+        routes = result.get("routes", [])
+        receipt["fact"] = dict(
+            distance=routes[0]["distance"] if routes else None,
+            singleMap=bool(routes and len(routes[0].get("legs", [])) == 1),
+            positions=[
+                r["at"]
+                for r in routes
+                if r.get("at") and r["distance"] == routes[0]["distance"]
+            ],
+        )
+    elif receipt["tool"] == "inspect_map" and isinstance(result.get("landing"), dict):
+        receipt["fact"] = dict(
+            landings=[
+                {
+                    k: v
+                    for k, v in r.items()
+                    if k in ("page", "line", "target", "status")
+                }
+                for r in result["landing"]["rows"]
+            ]
+        )
+    elif receipt["tool"] == "battle_trials":
+        receipt["fact"] = dict(
+            winRate=result.get("winRate"), trials=result.get("trials")
+        )
+    elif receipt["tool"] == "references":
+        receipt["fact"] = dict(count=result.get("count"))
+
+
+def facts(p, job):
+    current = []
+    for step in job.get("work", []):
+        a = step["args"]
+        for r in reversed(job["evidence"]):
+            if (
+                r["revision"] == p.rev
+                and r["tool"] == step["tool"]
+                and r.get("fact")
+                and all(r["args"].get(k) == v for k, v in a.items())
+            ):
+                current.append(dict(step=step["tool"], args=a, **r["fact"]))
+                break
+    return current
+
+
+def related(p, rows, text):
+    """Match evidence to named clauses, falling back to request order for lists."""
+    markers = []
+    for i, row in enumerate(rows):
+        a = row["args"]
+        if "eventId" not in a:
+            continue
+        name = p.event(a["mapId"], a["eventId"])["name"].strip()
+        pattern = rf"m0*{a['mapId']}\s*e0*{a['eventId']}(?!\d)"
+        if name:
+            pattern += "|" + re.escape(name.casefold())
+        for m in re.finditer(pattern, text):
+            markers.append((m.start(), i))
+    markers.sort()
+    if len(set(i for _, i in markers)) != len(rows):
+        return []
+    return [
+        (
+            rows[idx],
+            text[pos : markers[k + 1][0] if k + 1 < len(markers) else len(text)],
+        )
+        for k, (pos, idx) in enumerate(markers)
+    ]
+
+
+DIRECTION = r"[上下左右](?:\s*[x×*]\s*\d{1,4})?"
+PATH = re.compile(DIRECTION + r"(?:\s*(?:→|->|再)\s*" + DIRECTION + r"){1,127}")
+
+
+def wrong_path(p, text, route, positions):
+    """Replay complete, explicitly ordered direction lists on the initial grid."""
+    from .routes import Grid
+
+    if not positions or not route.get("singleMap") or not route.get("distance"):
+        return False
+    mid, x, y = p.start
+    if route["args"]["mapId"] != mid:
+        return False
+    grid = None
+    for seq in PATH.finditer(text):
+        tokens = re.findall(r"([上下左右])(?:\s*[x×*]\s*(\d{1,4}))?", seq[0])
+        if sum(int(n or 1) for _, n in tokens) != route["distance"]:
+            continue
+        if grid is None:
+            grid = Grid(p, mid, sparse=True)
+        here = (x, y)
+        for direction, count in tokens:
+            d = {"上": 8, "下": 2, "左": 4, "右": 6}[direction]
+            for _ in range(int(count or 1)):
+                here = dict(grid.exits(here)).get(d)
+                if here is None:
+                    return True
+        if here not in positions:
+            return True
+    return False
+
+
+def route_checks(p, text, rows, goals):
+    routes = [r for r in rows if "distance" in r]
+    if not routes:
+        return
+    grouped = related(p, routes, text) if len(routes) > 1 else []
+    if grouped:
+        for r, part in grouped:
+            yield from route_checks(p, part, [r], goals)
+        return
+    claims = [integer(x) for x in COUNT.findall(text)]
+    distances = [r["distance"] for r in routes]
+    if len(routes) > 1:
+        if claims and (
+            any(c not in distances for c in claims)
+            or (len(claims) == len(routes) and claims != distances)
+        ):
+            yield "各事件的最短步数与路线回执不符，请逐一核对。"
+        return
+    distance = distances[0]
+    positions = {(a["x"], a["y"]) for a in routes[0].get("positions", [])}
+    if wrong_path(p, text, routes[0], positions):
+        yield "按所述方向无法到达交互站位，请按路线回执核对方向，或仅报告步数和终点。"
+    for point in POINT.finditer(text):
+        prefix = text[max(0, point.start() - 22) : point.start()]
+        if positions and re.search(
+            r"(?:交互(?:站位|位置|点|格)|互动站位|interaction (?:tile|position))[\s:为在是于(]*$",
+            prefix,
+        ):
+            if tuple(map(int, point.groups())) not in positions:
+                yield "最短路线的交互站位与路线回执不符，请核对终点。"
+    if distance is None:
+        if claims or re.search(r"路线正常|可以到达|路径可达|能走到", text):
+            yield "当前工程未找到可达站位。"
+    elif (claims and claims[0] != distance) or re.search(
+        r"无法到达|不可达|没有可达站位|unreachable|no path", text
+    ):
+        yield f"本次路线回执为最短 {distance} 步。"
+
+
+def landing_checks(p, text, rows, goals):
+    # Three-number destinations and raw six-field MV transfer commands
+    # are not x,y pairs. Convert them first, ignoring other numeric arrays.
+    text = re.sub(
+        r"\[\s*0\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*\d+\s*,\s*\d+\s*\]",
+        r"M\1 (\2,\3)",
+        text,
+    )
+    text = re.sub(r"\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\]", r"M\1 (\2,\3)", text)
+    text = re.sub(r"\[[\s\d,]+\]", " ", text)
+    transfers = [r for r in rows if "landings" in r]
+    grouped = related(p, transfers, text) if len(transfers) > 1 else []
+    if grouped:
+        for r, part in grouped:
+            yield from landing_checks(p, part, [r], goals)
+        return
+    for r in transfers:
+        points = r["landings"]
+        if not points or any(h["status"] != "clear" for h in points):
+            for part in re.split(r"[。;!?，,\n]", text):
+                if len(rows) > 1 and not re.search(
+                    r"目标|目的|落点|传送|地图|destination|landing|map|transfer", part
+                ):
+                    continue
+                if (
+                    GOOD_MAP.search(part)
+                    and not BAD_MAP.search(part)
+                    and not re.search(
+                        r"不正常|并未|未通过|没有已|没能|未验证|不成立|不安全|未成功|不通过|不是|不一定|不能|不代表|无从|并非|未能|无法|不算|存在问题|存在风险|not (?:valid|safe|ok)",
+                        part,
+                    )
+                ):
+                    missing = next(
+                        (
+                            h["target"][0]
+                            for h in points
+                            if h["status"] == "missing_map"
+                        ),
+                        None,
+                    )
+                    yield (
+                        f"目标地图 M{missing} 不存在。"
+                        if missing is not None
+                        else "传送落点未通过静态检查。"
+                    )
+                    break
+        elif len(transfers) == 1 and BAD_MAP.search(text):
+            # An explanation can mention a missing OLD destination as well
+            # as a valid new landing. Check claims about the current map.
+            current = {h["target"][0] for h in points if h.get("target")}
+            for part in re.split(r"[。;!?\n]", text):
+                if not re.search(
+                    r"(?:目标|地图|map|destination).{0,14}(?:不存在|缺失|missing|not found|does not exist)",
+                    part,
+                ):
+                    continue
+                clause = re.split(
+                    r"不存在|缺失|missing|not found|does not exist", part, maxsplit=1
+                )[0]
+                ids = {int(m[1] or m[2]) for m in MAP.finditer(clause)}
+                if ids and not ids.intersection(current):
+                    continue
+                if re.search(
+                    "原先|原来|原目标|原地图|之前|旧目标|原落点|修改前|改动前|改前|previous|original|old ",
+                    part,
+                ):
+                    continue
+                yield "本次检查的传送目标地图存在。"
+                break
+        if len(transfers) == 1 and len(points) == 1 and points[0].get("target"):
+            target = points[0]["target"]
+            # Prefer coordinates adjacent to a transfer label. Other tasks
+            # can also have coordinates (e.g. the interaction position).
+            positions = list(POINT.finditer(text))
+            marked = [
+                m
+                for m in positions
+                if re.search(
+                    r"(?:目标|传送|落点|destination|landing|(?:地图|map|m)\s*#?\d+)[^。;\n()]{0,28}$",
+                    text[: m.start()].rstrip("("),
+                )
+            ]
+            if marked or len(rows) > 1:
+                positions = marked
+            # Include the old and new coordinates only if the last one is correct.
+            if positions and (
+                "落点" in text
+                or "传送" in text
+                or "目标" in text
+                or "destination" in text
+                or "landing" in text
+            ):
+                last = positions[-1]
+                prefix = text[: last.start()]
+                maps = list(MAP.finditer(prefix))
+                wrong_map = False
+                if maps:
+                    mid = maps[-1]
+                    if re.fullmatch(
+                        r"[\s,的:，]*(?:坐标|落点|at)?[\s,的:，(]*", prefix[mid.end() :]
+                    ):
+                        wrong_map = int(mid[1] or mid[2]) != target[0]
+                if wrong_map or list(map(int, last.groups())) != target[1:]:
+                    yield f"当前传送落点为 M{target[0]} ({target[1]}, {target[2]})。"
+
+
+def value_checks(p, text, rows, goals, prior=None):
+    enemies = [g for g in goals if g["kind"] == "enemy"]
+    if len(enemies) == 1:
+        # Distinguish before/after columns, inline changes and final values.
+        # Never use a numeric ID from the following sentence as a stat.
+        params = enemies[0]["params"]
+        for line in re.split(r"[。;\n]", text):
+            for name in STAT.finditer(line):
+                tail = line[name.end() :]
+                m = re.match(
+                    r"(?:\s*\([a-z]+\))?[\s:|=]*(?:现为|现在是|为|是|从|由|改为|改成|调整为|设为|to|is|from)?\s*(\d{1,9})(?:\s*(?:→|->|[|]|改为|调整为|调高到|提高到|提高至|改成|变成|到|至|变为|为|to)\s*(\d{1,9}))?",
+                    tail,
+                )
+                if not m:
+                    continue
+                index = PARAMS[name[1].lower()]
+                if m[2] and prior and prior[index] != int(m[1]):
+                    yield f"指定敌人的 {name[1]} 修改前为 {prior[index]}，修改后为 {params[index]}。"
+                if int(m[2] or m[1]) != params[index]:
+                    yield f"指定敌人的 {name[1]} 应为 {params[index]}。"
+    counts = [r["count"] for r in rows if "count" in r]
+    if len(counts) == 1:
+        for count in re.findall(r"(\d{1,8})\s*(?:处引用|次引用|references?\b)", text):
+            if int(count) != counts[0]:
+                yield f"本次检查找到 {counts[0]} 处引用。"
+    trials = [
+        r for r in rows if r["step"] == "battle_trials" and r.get("winRate") is not None
+    ]
+    rates = re.findall(r"(?<!\d)(\d{1,3}(?:\.\d+)?)\s*%", text)
+    if (
+        rates
+        and trials
+        and len(rates) == len(trials)
+        and re.search("胜率|win rate", text)
+    ):
+        for value in rates:
+            tolerance = 0.5 * 10 ** (-len(value.partition(".")[2]))
+            if all(
+                abs(r["winRate"] * 100 - float(value)) > tolerance + 1e-8
+                for r in trials
+            ):
+                yield "胜率与本轮战斗模拟结果不符。"
+                break
+
+
+def validate_answer(p, job, answer, goals):
+    evidence = facts(p, job)
+    text = (
+        "\n".join(words(part) for part in answer.splitlines())
+        .replace("**", "")
+        .replace("\x60", "")
+    )
+    if answer.startswith("[NEED_INPUT]"):
+        return []
+    errors = []
+    if goals and re.search(
+        r"(?<!未)(?<!没)(?<!不)(?:已(?:经)?(?:成功)?|成功)(?:实际|正式|直接|完成)?(?:写入(?!到?草稿)|落盘|保存到(?:硬盘|磁盘|工程|项目)|应用到(?:工程|项目))"
+        r"|\b(?:saved|written|applied) to (?:the )?(?:disk|project|files?)\b",
+        text,
+    ):
+        errors.append("当前只有草稿，尚未写入工程文件。请纠正交付状态。")
+    if any(
+        r.get("unchangedErrors") and r["revision"] == p.rev for r in job["evidence"]
+    ) and re.search(
+        r"(?:全工程|整个工程|工程|项目|全局|project).{0,16}(?:无错误|没有错误|全部通过|零错误|0\s*(?:个|处)?错误|no errors|error.free)",
+        text,
+    ):
+        errors.append("本轮未引入新错误，工程仍有原有错误。")
+    base = next(
+        (r.get("prior") for r in job.get("work", []) if r["tool"] == "draft_foe"), None
+    )
+    errors.extend(value_checks(p, text, evidence, goals, base))
+    for validate in (route_checks, landing_checks):
+        errors.extend(validate(p, text, evidence, goals))
+    return list(dict.fromkeys(errors))
+
+
+def brief_result(p, job, language):
+    """Render fully checked, short draft reports directly from the current revision."""
+    query = job.get("activeText", job["text"])
+    work = job.get("work", [])
+    if language not in ("zh-CN", "en") or not work or job.get("assignment"):
+        return
+    if not re.search(
+        r"简短|简要|一句话|简洁|briefly|short answer|concise", query, re.I
+    ):
+        return
+    if re.search(
+        r"格式|表格|分析|原因|解释|建议|方案|json|explain|table|format", query, re.I
+    ):
+        return
+    current = facts(p, job)
+    en = language == "en"
+    lines = []
+    for row in work:
+        a = row["args"]
+        if row["tool"] == "route_trials":
+            r = next(
+                (
+                    item
+                    for item in current
+                    if item["step"] == "route_trials" and item["args"] == a
+                ),
+                None,
+            )
+            if not r or not r.get("positions"):
+                return
+            pos = r["positions"][0]
+            distance = r["distance"]
+            name = p.event(a["mapId"], a["eventId"])["name"]
+            pos = f"M{pos['mapId']} ({pos['x']}, {pos['y']})"
+            lines.append(
+                f"{name} · {distance} steps to {pos}."
+                if en
+                else f"{name}最短 {distance} 步，交互站位 {pos}。"
+            )
+        elif row["tool"] == "draft_foe" and row.get("changes"):
+            labels = {
+                "ATK": "攻击力",
+                "DEF": "防御力",
+                "MAT": "魔攻",
+                "MDF": "魔防",
+                "AGI": "敏捷",
+                "LUK": "幸运",
+            }
+            fields = [
+                (c["field"] if en else labels.get(c["field"], c["field"]))
+                + f" {c['before']} → {c['after']}"
+                for c in row["changes"]
+            ]
+            lines.append(a["name"] + " · " + (" / " if en else "，").join(fields))
+        elif (
+            row["tool"] == "revise_event"
+            and row.get("goal", {}).get("kind") == "transfer"
+        ):
+            name = p.event(a["mapId"], a["eventId"])["name"]
+            dest = f"M{a['toMap']} ({a['toX']}, {a['toY']})"
+            lines.append(
+                f"{name} · Landing checked at {dest}."
+                if en
+                else f"{name}的传送落点已核对，目标为 {dest}。"
+            )
+        elif (
+            row["tool"] == "inspect_map"
+            and row.get("transfer")
+            and any(
+                r["tool"] == "revise_event"
+                and all(r["args"].get(k) == v for k, v in a.items())
+                for r in work
+            )
+        ):
+            continue
+        else:
+            return
+    if not any(r.get("goal") for r in work):
+        return
+    if any(
+        r.get("unchangedErrors") and r["revision"] == p.rev for r in job["evidence"]
+    ):
+        lines.append(
+            "Pre-existing project errors remain."
+            if en
+            else "工程仍有原有错误，本次未新增错误。"
+        )
+    lines.append(
+        "Draft ready. Pending confirmation." if en else "草稿已生成，待确认写入。"
+    )
+    return "\n".join(lines)
+
+
+def correction(work, issues, observations, required):
+    """Give the model failed checks and pending work, not permission to replay edits."""
+    next_steps = [
+        dict(tool=r["tool"], args=r["args"])
+        for r in work
+        if r.get("status") == "missing"
+    ]
+    return dict(
+        reason="validation_error",
+        errors=issues,
+        requiredGoals=required,
+        observations=observations,
+        remaining=next_steps,
+    )

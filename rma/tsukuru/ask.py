@@ -8,10 +8,9 @@ from .events import explore
 from .review import references
 from .routes import inspect
 from .store import check
+from .semantics import EDIT, REPLACEMENT, reference_ids
 from .taskplan import (
     battle_args,
-    EDIT,
-    REPLACEMENT,
     replacement,
     stage_dialogues,
     units,
@@ -386,14 +385,7 @@ def ask(
             add("review_transfers", "查看传送", "Transfers", ref=ref)
         if "dialogue" in kinds and not detail["dialogue"]:
             lines.append(tr("这个事件没有普通对白。", "No message text on this event."))
-        if (
-            detail["dialogue"]
-            and not readonly
-            and re.search(
-                r"修改|改为|改成|改.{0,28}(?:对白|台词)|换成|替换|换掉|改一下|编辑|change|replace|edit|rewrite|update",
-                q,
-            )
-        ):
+        if detail["dialogue"] and not readonly and EDIT.search(q):
             values = fields(text)
             literal = REPLACEMENT.search(text)
             if not re.search(r"改成|改为|换成|替换为|\bto\b|\bwith\b", q):
@@ -427,10 +419,8 @@ def ask(
             add("edit", "修改对白", "Edit dialogue", ref=ref)
         return finish()
 
-    ref_id = re.search(r"(开关|变量|switch|variable)\s*#?\s*(\d+)", q)
-    if ref_id:
-        key = int(ref_id[2])
-        kind = "switch" if ref_id[1] in ("开关", "switch") else "variable"
+    ids = reference_ids(q)
+    for kind, key in ids:
         r = references(p, dict(kind=kind, id=key))
         count = r["count"]
         lines.append(tr(f"找到 {count} 处引用。", f"References: {count}"))
@@ -446,6 +436,7 @@ def ask(
                 + tr("写入" if hit["mode"] == "write" else "读取", hit["mode"])
             )
         add("references", "查看引用", "References", kind=kind, id=key)
+    if ids:
         return finish()
     if "transfer" in kinds or re.search(
         r"检查工程|检查项目|工程检查|有什么问题|全工程检查|audit|check (the )?project",

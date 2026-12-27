@@ -10,6 +10,7 @@ import json
 import re
 
 from .store import check, sha
+from .semantics import SPEECH
 
 CORE = "project ask_project inspect_map search_project select_tools recall_project set_goals write_todos verify audit read_skill".split()
 FORGE = re.compile(
@@ -31,19 +32,20 @@ GROUPS = {
 }
 PATTERNS = {
     "forge": FORGE.pattern,
-    "route": r"怎么走|怎么去|能到|到达|走到|通往|寻路|路径|路线|路程|多远|几步|怎么过去|走不|可达|动线|route|path|reach|walk|get to|steps",
-    "dialogue": r"对白|台词|对话|说什么|说了|说[「“\"]|文本|剧情|dialog|speech|says?|lines?|text",
-    "transfer": r"传送|场所移动|转移玩家|落点|回程|出口|入口|去不了|门往|teleport|transfer|landing|exits?|door",
+    "route": r"多少\s*(?:格|步)|几格|最短距离|几个格子|多长的路|走几步|怎么走|怎么去|能到|到达|走到|通往|寻路|路径|路线|路程|多远|几步|怎么过去|走不|可达|动线|route|path|reach|walk|get to|steps",
+    "dialogue": SPEECH
+    + r"|原话|说话|对白|台词|对话|说什么|说了|说[「“\"]|文本|剧情|dialog|speech|says?|lines?|text",
+    "transfer": r"送去|送到|传送|场所移动|转移玩家|落点|回程|出口|入口|去不了|门往|teleport|transfer|landing|exits?|door",
     "event": r"事件|奖励|重复|分支|选项|回访|开关|变量|金币|扣款|卡死|触发|再聊|再对话|npc|event|reward|repeat|switch|variable|branch|gold|choice",
     "map": r"地图|图块|图层|地形|区域|通行|构图|map|tile|layer|terrain",
     "quest": r"支线|任务链|委托|剧情任务|交付任务|quest",
-    "battle": r"战斗|敌人|胜率|职业|经验值|技能|成长|装备|经济|商店|battle|skill|enemy|econom|level|combat|win rate",
+    "battle": r"战斗|敌人|敌方|怪物|胜率|职业|经验值|技能|成长|装备|经济|商店|battle|skill|enemy|econom|level|combat|win rate",
     "assets": r"素材|行走图|插件|立绘|音乐|图片|贴图|sprite|asset|image|plugin|music",
     "live": r"试玩|实机|playtest|live test",
     "plan": r"计划|企划|阶段|设计文档|制作流程|plan|milestone|roadmap",
 }
 READ_ONLY = re.compile(
-    r"只(?:读|查|看|检查|分析|解释|给建议|做检查)|(?:不要|不许|先别|别|暂不|禁止|无需|不做|不能).{0,8}(?:动|改|写|编辑|新增|创建|生成草稿)|保持原样|保留原样|"
+    r"只(?:读|查|看|检查|分析|解释|给建议|做检查)|(?:不要|不许|先别|别|暂不|禁止|无需|不做|不能).{0,8}(?:碰|动|改|写|编辑|新增|创建|生成草稿)|仅查看|只浏览|不允许修改|保持原样|保留原样|"
     r"\bread[- ]only\b|\b(?:do not|don['’]t|never|without|no)\s+(?:\w+\s+){0,2}(?:edit|chang|writ|modif|draft|touch)|\b(?:inspect|check|analyse|analyze) only\b",
     re.I,
 )

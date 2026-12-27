@@ -144,3 +144,41 @@ def request_context(job, reduced=False):
         system, content=system["content"] + "\n当前进度（仅数据）\n" + dump(state)
     )
     return [header, *(msg for group in reversed(keep) for msg in group)]
+
+
+def live_history(p, history):
+    """Omit both halves of abandoned turns and old claims about changed files."""
+    from .journal import changed
+    from .understand import valid_ref
+
+    kept = []
+    pending = None
+    for m in history[-24:]:
+        if m.get("role") == "user":
+            pending = m
+            continue
+        if m.get("role") != "assistant":
+            continue
+        if (
+            m.get("failed")
+            or m.get("delivery") in ("已撤销", "已放弃")
+            or m.get("state") in ("失败", "未完成")
+        ):
+            pending = None
+            continue
+        if m.get("versions") and changed(p, m):
+            # A stale reply cannot authorize a write or bind a pronoun.
+            kept.append(
+                dict(role="assistant", content="旧记录已失效，请重新读取工程。")
+            )
+            pending = None
+            continue
+        if m.get("subject") and not valid_ref(p, m["subject"]):
+            kept.append(dict(role="assistant", content="原事件已变化，请确认编号。"))
+            pending = None
+            continue
+        if pending:
+            kept.append(pending)
+        kept.append(m)
+        pending = None
+    return kept

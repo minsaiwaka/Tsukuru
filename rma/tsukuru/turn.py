@@ -7,8 +7,10 @@ import json
 import re
 from copy import deepcopy
 
+from .answer_checks import ground, facts, correction, validate_answer, brief_result
 from .catalog import LIVE, editing, registry, tool, validate
 from .journal import proof
+from .contracts import validate_goals, stage_checked, goals_for
 from .orchestration import (
     FORGE,
     FORGE_TOOLS,
@@ -98,6 +100,7 @@ class Turn:
                 self.configure_forge(
                     prior.get("understanding", {}), prior.get("assignment")
                 )
+            self.align_tools()
             for a in prior["log"][self.base :]:
                 self.p.stage(a["name"], a["args"])
             for r in prior["evidence"]:
@@ -139,7 +142,36 @@ class Turn:
             }
             self.limit = min(self.limit, view["limit"])
         query = text if not stage else stage["objective"] + " " + stage["title"]
-        context = self.book.lookup(self.p, sid, query, continuing)
+        context = self.book.lookup(
+            self.p,
+            sid,
+            query,
+            continuing
+            or bool(
+                re.search(
+                    r"上次|上一轮|上个会话|last (?:task|session|time)", query, re.I
+                )
+            ),
+        )
+        from .run_context import live_history
+
+        history = live_history(self.p, history)
+        if not history and re.search(
+            r"上次|上一轮|上个会话|接着查|last (?:task|session|time)", query, re.I
+        ):
+            recent = max(
+                context.get("priorWork", []), key=lambda v: v["at"], default={}
+            )
+            if recent.get("targets") and not recent.get("stale"):
+                refs = recent["targets"]
+                history = [
+                    dict(
+                        role="assistant",
+                        targets=refs,
+                        subject=refs[0] if len(refs) == 1 else None,
+                        content="",
+                    )
+                ]
         understanding = understand(
             self.p, query, self.book.data["aliases"], history, body.get("selection")
         )
@@ -216,6 +248,7 @@ class Turn:
             failures={},
             selected=[],
         )
+        self.align_tools()
         self.save()
 
     def configure_forge(self, understanding, stage):
@@ -230,6 +263,31 @@ class Turn:
         else:
             for name in FORGE_TOOLS:
                 self.defs.pop(name, None)
+
+    def align_tools(self):
+        # The normal creation tool replaces a whole enemy. A scoped stat request
+        # exposes only the fields needed to patch an existing record.
+        if "draft_foe" not in self.defs:
+            return
+        if not any(
+            r["tool"] == "draft_foe" and r.get("goal") for r in self.j.get("work", [])
+        ):
+            if getattr(self, "scoped_foe", False):
+                self.defs["draft_foe"] = registry(self.p, True, self.live)["draft_foe"]
+                self.scoped_foe = False
+            return
+        self.scoped_foe = True
+        schema = deepcopy(self.defs["draft_foe"])
+        schema["description"] = (
+            "调整指定敌人的八项参数，按 steps 中的 enemyId、name 和 params 提交。"
+        )
+        schema["parameters"]["required"] = ["enemyId", "name", "params"]
+        schema["parameters"]["properties"] = {
+            k: v
+            for k, v in schema["parameters"]["properties"].items()
+            if k in ("enemyId", "name", "params")
+        }
+        self.defs["draft_foe"] = schema
 
     def save(self):
         self.j["rev"] = self.p.rev
@@ -306,6 +364,7 @@ class Turn:
                 result = dict(landing=detail, **result)
             if result.get("error"):
                 r["error"] = True
+            ground(r, result)
             j["evidence"].append(r)
             data = compact(result, 1600)
             obs = [o for o in j.get("observations", []) if o["revision"] == self.p.rev]
@@ -330,8 +389,9 @@ class Turn:
     def wire(self):
         j = self.j
         messages = request_context(j, self.reduced)
-        if j.get("work") or j.get("steered"):
+        if j.get("work") or j.get("steered") or j.get("correction"):
             state = dict(
+                requiredGoals=goals_for(j.get("work", [])),
                 steps=[
                     dict(row, status=check_row(self.p, row, j["evidence"]))
                     for row in j.get("work", [])
@@ -346,6 +406,13 @@ class Turn:
                     if o["revision"] == self.p.rev and o["row"] in j.get("work", [])
                 ],
             )
+            if j.get("correction"):
+                state["correction"] = correction(
+                    state["steps"],
+                    j["correction"],
+                    facts(self.p, j),
+                    state["requiredGoals"],
+                )
             header = messages[0]
             header = dict(
                 header,
@@ -382,6 +449,7 @@ class Turn:
             )
             j["steered"] = True
             j["repairs"] = []
+            j.pop("correction", None)
 
             if FORGE.search(QUOTES.sub(" ", "\n".join(j["steering"]))):
                 enabled = "forge" in refinement["intents"]
@@ -396,7 +464,7 @@ class Turn:
             j["readOnly"] = j["explicitReadOnly"] or j.get("readOnly", False)
             redirected = bool(
                 re.search(
-                    r"改成|改为|换成|改用|弄错了|改一下|换一个|改查|先别|取消|instead|rather than|wrong target",
+                    r"改成|改为|改到|改至|调到|调整为|设为|换成|改用|弄错了|改一下|换一个|改查|先别|取消|instead|rather than|wrong target",
                     QUOTES.sub(" ", instruction),
                     re.I,
                 )
@@ -404,7 +472,10 @@ class Turn:
             if (
                 j["readOnly"]
                 or redirected
-                and valid_ref(self.e.project, refinement.get("subject"))
+                and (
+                    valid_ref(self.e.project, refinement.get("subject"))
+                    or "battle" in refinement["intents"]
+                )
                 and not j["assignment"]
                 and not re.search("另外|还要|顺便|追加|也把|also", instruction, re.I)
             ) and len(j["log"]) > self.base:
@@ -418,7 +489,7 @@ class Turn:
                 self.emit(dict(type="status", label="已撤回本轮修改，按新指令继续。"))
             j["recentCalls"] = []
             j["loopWarnings"] = 0
-            if any(
+            if "battle" in refinement["intents"] or any(
                 refinement.get(k)
                 for k in (
                     "subject",
@@ -433,7 +504,7 @@ class Turn:
                 j["activeText"] = instruction
                 if not j["assignment"] and not self.api["plain"]:
                     rows, readonly = plan(self.p, refinement, instruction)
-                    if dialogue_rows(rows) and not j["explicitReadOnly"]:
+                    if goals_for(rows) and not j["explicitReadOnly"]:
                         j["readOnly"] = False
                     elif readonly:
                         j["readOnly"] = True
@@ -477,6 +548,7 @@ class Turn:
             j["messages"][0]["content"] = prefix + "\n" + dump(info)
             j["messages"].append(dict(role="user", content=instruction))
             j["steering"] = []
+            self.align_tools()
         self.save()
         if refresh:
             return self.wire()
@@ -558,7 +630,7 @@ class Turn:
                 for v in j["understanding"]["missingTargets"]
             )
         if j.get("understanding", {}).get("unresolvedStep"):
-            issues.append("请确认目标事件、页码或原对白。")
+            issues.append("请确认目标。" + j["understanding"]["unresolvedStep"][:200])
         if rows:
             issues.extend(gaps(self.p, rows, j["evidence"]))
         if (
@@ -581,6 +653,8 @@ class Turn:
                     for row in rows
                 ):
                     continue
+                if r["tool"] == "verify" and r.get("unchangedErrors"):
+                    continue
                 if not r["passed"] and r["tool"] in (
                     "playtest_routes",
                     "live_quest",
@@ -592,7 +666,7 @@ class Turn:
                     issues.append(r["tool"] + " · " + r["reason"])
         if not j["assignment"] and len(j["log"]) == self.base:
             requested = re.search(
-                r"(新建|添加|创建|写入|改成|新增|修改).{0,90}(草稿|NPC|事件|地图|图块|对白|角色)|(?:create|add|edit|change).{0,90}(?:event|map|npc|draft|tile)",
+                r"(?:修复|修好|修正|重设|修改|改到|改至).{0,60}(?:传送|落点)|(?:传送|落点).{0,30}(?:改到|改至|修好|修正)|(?:新建|添加|创建|写入|改成|新增|修改).{0,90}(草稿|NPC|事件|地图|图块|对白|角色)|(?:create|add|edit|change).{0,90}(?:event|map|npc|draft|tile)",
                 request_text,
                 re.I,
             )
@@ -617,6 +691,8 @@ class Turn:
             issues.append("清单还有未完成的步骤，请核对实际结果并更新清单。")
         issues += list(j["failures"].values())
         answer = message.get("content") or ""
+        issues.extend(validate_answer(self.p, j, answer, goals_for(rows)))
+        issues = list(dict.fromkeys(issues))
         if not answer.strip():
             issues.append("模型未返回结果。")
         if answer.startswith("[NEED_INPUT]"):
@@ -638,15 +714,14 @@ class Turn:
             )
             if retry:
                 j["repairs"].append(issues)
-                j["messages"].append(
-                    dict(
-                        role="user",
-                        content="验收未通过。仅修复以下问题，禁止重复执行已成功的写入或试玩。"
-                        + dump(issues),
-                    )
-                )
+                # Reject the provisional reply. Attach feedback to the next
+                # request's validation context, never to the user's words.
+                j["messages"].pop()
+                j["correction"] = issues
                 self.save()
                 return self.state()
+        if not issues and len(j["log"]) > self.base:
+            answer = brief_result(self.p, j, self.language) or answer
         j["issues"] = issues
         if answer.startswith("[NEED_INPUT]"):
             j["answer"] = (
@@ -707,29 +782,7 @@ class Turn:
                 all(isinstance(g.get("kind"), str) for g in a["goals"]),
                 "缺少验收条件类型。",
             )
-            for row in j.get("work", []):
-                if row["tool"] == "draft_event":
-                    check(
-                        any(
-                            g["kind"] == "event"
-                            and all(
-                                g.get(k) == row["args"][k]
-                                for k in ("mapId", "x", "y", "name")
-                            )
-                            for g in a["goals"]
-                        ),
-                        "请把指定角色的地图、坐标、名称加入验收目标。",
-                    )
-            for edit in dialogue_rows(j.get("work", [])):
-                fields = {k: v for k, v in edit.items() if k != "oldText"}
-                check(
-                    any(
-                        g["kind"] == "dialogue"
-                        and all(g.get(k) == v for k, v in fields.items())
-                        for g in a["goals"]
-                    ),
-                    "验收目标需覆盖所有指定对白，核对事件、页、行与新内容。",
-                )
+            validate_goals(j.get("work", []), a["goals"])
             j["goals"] = a["goals"]
             return dict(goals=j["goals"])
         if name in LIVE:
@@ -760,8 +813,9 @@ class Turn:
                         (a["mapId"], a["eventId"]) == (ref["mapId"], ref["eventId"]),
                         "对白目标与指定事件不一致，请核对地图和事件编号。",
                     )
+            contract = None
             if not j["assignment"]:
-                edit_guard(intent, j.get("work", []), name, a)
+                contract = edit_guard(intent, j.get("work", []), name, a)
             check(
                 j["goals"] or (j["assignment"] or {}).get("checks"),
                 "先调用 set_goals 登记可检查的目标，再修改工程。",
@@ -775,7 +829,11 @@ class Turn:
             if name == "draft_plugin":
                 check(self.b.get("allowPlugin"), "插件需要单独授权。")
             candidate = p.fork()
-            result = tool(candidate, name, a)
+            if contract and contract.get("goal"):
+                method, params, result = stage_checked(candidate, contract)
+            else:
+                method, params = name, a
+                result = tool(candidate, name, a)
             if name == "revise_dialogue":
                 from .review import goal_met
 
@@ -792,14 +850,41 @@ class Turn:
                     npc_present(candidate, a), "角色页与指定对白不符，已撤回此次操作。"
                 )
             self.p = candidate
-            entry = dict(taskId=j["id"], name=name, args=a)
+            entry = dict(taskId=j["id"], name=method, args=params)
             if name == "draft_forge_character":
                 entry.update(
                     args=dict(a, width=result["frame"][0], height=result["frame"][1])
                 )
             j["log"].append(entry)
-            return result
-        return await asyncio.to_thread(tool, p, name, a)
+            return dict(result, delivery="draft", writtenToDisk=False)
+        result = await asyncio.to_thread(tool, p, name, a)
+        if name == "verify":
+            result.update(
+                delivery="draft" if len(j["log"]) > self.base else "unchanged",
+                writtenToDisk=False,
+            )
+        if name == "verify" and result["scan"]["errors"] and not j["assignment"]:
+            from collections import Counter
+
+            # An unrelated, pre-existing map defect cannot be fixed by a
+            # parameter-only patch. Retain the global result independently.
+            work = j.get("work", [])
+            scope = {r["tool"] for r in work if restricted(r["tool"])}
+            if (
+                scope
+                and scope <= {"draft_foe", "revise_dialogue"}
+                and len(j["log"]) > self.base
+                and not re.search(
+                    r"全工程|整个工程|验证工程|项目验收|全项目|project.wide|verify (?:the )?project",
+                    j.get("activeText", j["text"]),
+                    re.I,
+                )
+            ):
+                before = await asyncio.to_thread(self.e.project.audit)
+                new = Counter(result["scan"]["issues"]) - Counter(before["issues"])
+                result["newErrors"] = list(new.elements())
+                result["existingErrors"] = before["errors"]
+        return result
 
     async def next(self):
         self.state()
@@ -858,6 +943,9 @@ class Turn:
             detail = await asyncio.to_thread(transfer_result, self.p, a)
             r["landingOK"] = detail["complete"]
             result = dict(landing=detail, **result)
+        if name == "verify" and result.get("newErrors") == [] and not r.get("error"):
+            r["unchangedErrors"] = True
+        ground(r, result)
         j["evidence"].append(r)
         if name in LIVE:
             j.setdefault("plays", []).append(
@@ -949,6 +1037,13 @@ class Turn:
         changes = dialogue_rows(self.j.get("work", []))
         if len(self.j["log"]) > self.base and (
             self.j.get("readOnly")
+            or (
+                any(r.get("goal") for r in self.j.get("work", []))
+                and (
+                    self.j.get("issues")
+                    or gaps(self.p, self.j["work"], self.j["evidence"])
+                )
+            )
             or (
                 len(changes) > 1
                 and any(

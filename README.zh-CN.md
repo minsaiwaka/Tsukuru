@@ -8,10 +8,10 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>RPG Maker 游戏设计与制作助手</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.3-r2/Tsukuru-0.11.3-r2-windows-x64.exe">下载 Windows x64 版</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.3-r2">v0.11.3-r2 Preview</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.4/Tsukuru-0.11.4-windows-x64.exe">下载 Windows x64 版</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.4">v0.11.4 Preview</a> &nbsp;·&nbsp;
   <a href="CHANGELOG.zh-CN.md">更新日志</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.3-r2/Tsukuru-0.11.3-r2-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.4/Tsukuru-0.11.4-windows-x64.exe.sha256">SHA-256</a>
 </p>
 
 从一条支线开始。让 Tsukuru 检查玩家能否走到任务点，推演事件分支，再把修改整理成可逐项核对的草稿。

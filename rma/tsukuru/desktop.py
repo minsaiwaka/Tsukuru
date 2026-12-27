@@ -1350,7 +1350,16 @@ def launch(project="", demo=False, qa=None):
 
             from PySide6.QtCore import QUrl
 
+            passed_checks = 0
+
             def test(n=0):
+                def check(condition, reason):
+                    nonlocal passed_checks
+                    from .store import check as assert_check
+
+                    assert_check(condition, reason)
+                    passed_checks += 1
+
                 if w.busy:
                     QTimer.singleShot(50, lambda: test(n))
                     return
@@ -1730,7 +1739,7 @@ def launch(project="", demo=False, qa=None):
                                     version=__version__,
                                     ok=True,
                                     engine="Python",
-                                    checks=51,
+                                    checks=passed_checks,
                                 )
                             ),
                             "utf8",
