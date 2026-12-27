@@ -4,11 +4,23 @@ import re
 
 from .project import at
 from .review import goal_met
-from .semantics import ENEMY, POINT, TRANSFER_WRITE, source_and_destination
+from .semantics import CORRECTION, ENEMY, POINT, TRANSFER_WRITE, source_and_destination
 from .store import check, dump
 from .understand import MAP, fold, numbers
 
 PARAMS = {
+    "魔法攻击力": 4,
+    "魔法攻击": 4,
+    "魔法防御力": 5,
+    "魔法防御": 5,
+    "物理攻击力": 2,
+    "物理防御力": 3,
+    "物理攻击": 2,
+    "物理防御": 3,
+    "最大魔法值": 1,
+    "最大mp": 1,
+    "速度": 6,
+    "运气": 7,
     "生命值": 0,
     "生命": 0,
     "血量": 0,
@@ -42,15 +54,15 @@ STAT = re.compile(
     re.I,
 )
 VALUE = re.compile(
-    r"(?:增加到|提升至|降低至|调整为|设置为|设定为|提高到|减少到|改到|改为|改成|设为|换成|调到|调高到|调低到|调整到|提高至|降低到|提升到|设成|改至|设到|改|=|\bto\b)\s*(\d{1,8})(?!\d|\.\d|\s*%)",
+    r"(?:增至|升到|调成|调至|定为|变为|变成|改作|改到|加到|降到|降至|减至|设置成|调整成|增加到|提升至|降低至|调整为|设置为|设定为|提高到|减少到|改为|改成|设为|换成|调到|调高到|调低到|调整到|提高至|降低到|提升到|设成|改至|设到|改|=|\bto\b)\s*(\d{1,8})(?!\d|\.\d|\s*%)",
     re.I,
 )
 CHANGE = re.compile(
-    r"改|调整|调高|降低|调低|提高|增加|减少|提升|设置|设为|设成|设到|设定|换成|=|\b(?:set|change|raise|reduce|increase|decrease|update)\b",
+    r"改|变为|变成|定为|调成|调到|调至|增至|升到|加到|降到|降至|减至|加上?|减去?|[+-]\s*\d|调整|调高|降低|调低|提高|增加|减少|提升|设置|设为|设成|设到|设定|换成|=|\b(?:set|change|raise|reduce|increase|decrease|update)\b",
     re.I,
 )
 QUESTION = re.compile(
-    r"如何|怎么改|能否修改|是否|怎么办|建议|只给方案|\bhow (?:to|can|do)|\bexplain\b",
+    r"如何|怎么改|能否修改|是否|怎么办|建议|只给方案|只讲|不执行|假设|假如|如果|会怎样|会怎么样|会不会|\bwhat if\b|\bhow would\b|\bhow (?:to|can|do)|\bexplain\b",
     re.I,
 )
 
@@ -64,10 +76,50 @@ def require(ok, msg):
         raise Unresolved(msg)
 
 
+STAT_KEYS = ("HP", "MP", "ATK", "DEF", "MAT", "MDF", "AGI", "LUK")
+RELATIVE = re.compile(
+    r"(增加|加上|提高|提升|调高|减少|减去|降低|调低|加|减|[+-]|\bby\b)\s*(\d{1,8})(?!\d|\.\d|\s*%)(\s*点)?",
+    re.I,
+)
+
+
+def stat_value(part, current, direction):
+    old = re.search(r"(?:从|由|\bfrom\b)\s*(\d+)", part)
+    if old:
+        require(int(old[1]) == current, "指定的原值与工程不一致，请核对。")
+    if CORRECTION.search(part):
+        latest = CORRECTION.split(part)[-1].strip(" ,:。")
+        if re.fullmatch(r"\d{1,8}点?", latest):
+            latest = "=" + latest
+        part = latest
+    exact = VALUE.findall(part)
+    deltas = list(RELATIVE.finditer(part))
+    require(len(exact) + len(deltas) == 1, "请指定每项属性的目标值或增减点数。")
+    if exact:
+        return int(exact[0])
+    op, digits, unit = deltas[0].groups()
+    if op == "by":
+        require(direction, "请明确增减方向。")
+        sign = direction
+    else:
+        require(
+            unit
+            or op in ("+", "-")
+            or re.search("现有|当前|原有|基础|原值|额外|再", part),
+            "请用点数说明增减幅度。",
+        )
+        sign = -1 if op in ("减少", "减去", "降低", "调低", "减", "-") else 1
+    return current + sign * int(digits)
+
+
 def enemy_contract(p, q):
     enemies = [int(a or b) for a, b in ENEMY.findall(q) if len(a or b) <= 8]
     stats = list(STAT.finditer(q))
     if not enemies or not stats or not CHANGE.search(q) or QUESTION.search(q):
+        return
+    if not CHANGE.search(q[stats[0].start() :]) and re.search(
+        r"是多少|多少|当前|查询|查看|现在|查一下|核对|what|check", q
+    ):
         return
     require(not p.legacy and len(set(enemies)) == 1, "请指定一个可编辑的敌人编号。")
     key = enemies[0]
@@ -85,17 +137,29 @@ def enemy_contract(p, q):
     for i, m in enumerate(stats):
         index = PARAMS[m[1].lower()]
         part = q[m.end() : stats[i + 1].start() if i + 1 < len(stats) else None]
-        matches = VALUE.findall(part)
-        require(
-            len(matches) == 1 and index not in fields, "请指定每项属性调整后的数值。"
+        require(index not in fields, "同一属性出现多次，请确认目标值。")
+        if re.match(r"\s*(?:保持原样|不变|不动|维持原值|保持不变)", part):
+            fields.append(index)
+            continue
+        prefix = q[stats[i - 1].end() if i else 0 : m.start()]
+        direction = (
+            -1
+            if re.search(r"\b(?:reduce|decrease)\b|减少|降低|调低", prefix)
+            else 1
+            if re.search(r"\b(?:increase|raise)\b|增加|提高|调高", prefix)
+            else 0
         )
-        value = int(matches[0])
-        require(value >= int(index == 0), "敌人的生命值必须大于零。")
+        if direction and re.match(r"^\s*\d+\s*点", part):
+            part = ("+" if direction == 1 else "-") + part
+        value = stat_value(part, before[index], direction)
+        require(
+            int(index == 0) <= value <= 99999999, "属性值超出范围，生命值必须大于零。"
+        )
         after[index] = value
         fields.append(index)
     args = dict(enemyId=key, name=enemy["name"], params=after)
     goal = dict(kind="enemy", **args)
-    keys = ("HP", "MP", "ATK", "DEF", "MAT", "MDF", "AGI", "LUK")
+    keys = STAT_KEYS
     changes = [dict(field=keys[i], before=before[i], after=after[i]) for i in fields]
     return dict(tool="draft_foe", args=args, goal=goal, prior=before, changes=changes)
 
@@ -109,6 +173,14 @@ def transfer_contract(p, q, ref):
             return
         # Do not turn an unrecognised destination into a source-map edit.
         raise Unresolved("请指定传送的目标地图和落点。")
+    if len(POINT.findall(tail)) > 1:
+        revised = CORRECTION.split(tail)[-1]
+        if revised != tail and len(POINT.findall(revised)) == 1:
+            if not numbers(MAP, revised):
+                original = numbers(MAP, tail[: -len(revised)])
+                require(len(original) == 1, "请明确更正后的目标地图。")
+                revised = "地图" + str(original[0]) + " " + revised
+            tail = revised
     points = POINT.findall(tail)
     require(ref and len(points) == 1, "请指定一个传送事件和一组目标坐标。")
     mid, eid = ref["mapId"], ref["eventId"]

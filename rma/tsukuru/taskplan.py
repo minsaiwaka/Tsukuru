@@ -10,6 +10,7 @@ from .semantics import (
     QUOTES,
     EDIT,
     REPLACEMENT,
+    PREFIX_LITERAL,
     CLASS,
     ENEMY,
     level_list,
@@ -18,6 +19,7 @@ from .semantics import (
 from .store import check
 from .contracts import (
     QUESTION,
+    STAT,
     Unresolved,
     enemy_contract,
     transfer_contract,
@@ -33,7 +35,7 @@ REVISIT = re.compile(
     re.I,
 )
 WRITE = re.compile(
-    r"新增|创建|新建|加一个|放一个|添加|插入|删除|重做|优化|修好|修复|修正|调高|调低|提高|降低|调整|生成|制作|设计|放置|写入|设置|改|换|编辑|替换|补上|做个|做一|安排|\b(?:add|create|modify|change|set|raise|reduce|move|repair|make|fix|write|design|edit|build|update|replace|place|remove|generate|draft|rewrite)\b",
+    r"新增|创建|新建|加一个|放一个|添加|插入|删除|重做|优化|修好|修复|修正|调高|调低|提高|降低|增加|减少|增至|调整|生成|制作|设计|放置|写入|设置|改|换|编辑|替换|补上|做个|做一|安排|\b(?:add|create|modify|change|set|raise|reduce|move|repair|make|fix|write|design|edit|build|update|replace|place|remove|generate|draft|rewrite)\b",
     re.I,
 )
 QUERY = re.compile(
@@ -66,12 +68,13 @@ def units(data, text):
 
 def replacement(p, ref, text):
     # Only bind a literal to a unique, existing dialogue block.
-    literal = REPLACEMENT.search(text)
+    prefix = PREFIX_LITERAL.search(text)
+    literal = prefix or REPLACEMENT.search(text)
     if not literal or not EDIT.search(QUOTES.sub(" ", text)):
         return
     mid, eid = target(ref)
     blocks = list(dialogue_blocks(p.event(mid, eid)))
-    before = text[: literal.start()]
+    before = text[literal.end() :] if prefix else text[: literal.start()]
     words = fold(QUOTES.sub(" ", before))
     page = re.search(
         r"第\s*([一二三四五六七八九十]|\d+)\s*页|(?:page|p)\s*#?\s*(\d+)", words
@@ -103,6 +106,7 @@ def replacement(p, ref, text):
 def plan(p, data, text):
     """Infer only unambiguous work. No tool call is derived from quoted text."""
     rows = []
+    text = data.get("positiveText", text)
     words = fold(QUOTES.sub(" ", text))
     verify = bool(VERIFY.search(words))
     readonly = (
@@ -145,12 +149,38 @@ def plan(p, data, text):
         or data.get("createNpc")
         or "forge" in data["intents"]
     ):
-        return [], readonly
+        return [], readonly or bool(
+            data.get("ambiguous")
+            or data.get("missingEvent")
+            or data.get("missingMaps")
+            or data.get("partial")
+        )
 
     def add(tool, args, **opts):
         row = dict(tool=tool, args=args, **opts)
         if row not in rows:
             rows.append(row)
+
+    # Stats belong to a database record, independently of any event clause.
+    enemies = list(
+        dict.fromkeys(int(x or y) for x, y in ENEMY.findall(words) if len(x or y) <= 8)
+    )
+    if enemies and STAT.search(words) and not battle_args(words):
+        try:
+            contract = None if readonly else enemy_contract(p, words)
+        except Unresolved as exc:
+            data["unresolvedStep"] = str(exc)
+            return [], True
+        if contract:
+            rows.append(contract)
+        else:
+            for key in enemies[:12]:
+                if key:
+                    add("database", dict(table="Enemies", id=key), verify=False)
+            if not REPLACEMENT.search(text) and not re.search(
+                r"传送|落点|transfer|landing", words
+            ):
+                readonly = True
 
     for step in units(data, text):
         ref = step.get("ref")
@@ -160,9 +190,6 @@ def plan(p, data, text):
         dest = None
         if not readonly:
             try:
-                contract = enemy_contract(p, q) if "battle" in kinds else None
-                if contract:
-                    rows.append(contract)
                 if "transfer" in kinds:
                     dest = transfer_contract(p, q, ref)
                     if dest:
@@ -231,6 +258,24 @@ def plan(p, data, text):
                 add("review_layers", dict(mapId=mid), verify=verify)
             if "event" in data["intents"] and not data.get("matches"):
                 add("review_events", dict(mapId=mid), verify=verify)
+    if data.get("preserveFields"):
+        controlled = [
+            r
+            for r in rows
+            if r["tool"] in ("revise_event", "draft_foe", "revise_dialogue")
+        ]
+        if not controlled or (
+            "transfer" in data["preserveFields"]
+            and not any(r["tool"] == "revise_event" for r in controlled)
+        ):
+            return [
+                r
+                for r in rows
+                if r["tool"]
+                not in ("revise_event", "draft_foe", "revise_dialogue", "draft_event")
+            ], True
+    if data.get("statOnly") and not any(r["tool"] == "draft_foe" for r in rows):
+        readonly = True
     return rows, readonly
 
 
@@ -245,6 +290,16 @@ def edit_guard(data, rows, name, a):
         and not data.get("partial"),
         "目标不完整，请先核对地图和事件编号。",
     )
+    if data.get("preserveFields"):
+        check(
+            any(r["tool"] == name and r["args"] == a for r in rows),
+            "保留项受保护，只能执行已经确认的修改。",
+        )
+    if data.get("statOnly"):
+        check(
+            name == "draft_foe" and any(r.get("goal") for r in rows),
+            "只允许修改指定敌人的目标属性。",
+        )
     contract = matching_edit(rows, name, a)
     if name == "draft_event":
         for step in rows:
@@ -331,7 +386,7 @@ def gaps(p, rows, receipts):
         where = (
             label(a)
             if "eventId" in a
-            else f"{a['kind']} {a['id']}"
+            else f"{a.get('kind', a.get('table', ''))} {a['id']}"
             if "id" in a
             else f"M{a['mapId']}"
             if "mapId" in a

@@ -4,7 +4,7 @@
 
 ## 运行发行版
 
-在 [v0.11.4](https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.4) 下载 `Tsukuru-0.11.4-windows-x64.exe` 和同名 `.sha256` 文件。用 `Get-FileHash` 计算程序的 SHA-256，对照校验文件的第一列。双击程序，新用户创建本地账户。已有账户可直接登录。升级前关闭旧版，备份工程和 `%LOCALAPPDATA%\Tsukuru`。先用旧版完成旧版的暂停任务。
+在 [v0.11.5](https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.5) 下载 `Tsukuru-0.11.5-windows-x64.exe` 和同名 `.sha256` 文件。用 `Get-FileHash` 计算程序的 SHA-256，对照校验文件的第一列。双击程序，新用户创建本地账户。已有账户可直接登录。升级前关闭旧版，备份工程和 `%LOCALAPPDATA%\Tsukuru`。先用旧版完成旧版的暂停任务。
 
 ## 从源码构建
 

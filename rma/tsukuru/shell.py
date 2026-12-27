@@ -205,6 +205,7 @@ class Shell:
         for key, slot in [
             ("Ctrl+N", self.new_task),
             ("Ctrl+K", self.find_text),
+            ("Ctrl+Shift+K", self.open_library),
             ("Ctrl+O", self.open_file),
             ("Ctrl+,", lambda: self.goto(8)),
             ("Ctrl+B", self.toggle_left),
@@ -270,7 +271,7 @@ class Shell:
         item("folder", "打开工程", self.open_file)
         nav.append(pad(box(rule()), 12, 13))
         self.skill_count = item("box", "技能与插件", self.skills_menu, "10")
-        item("nodes", "项目知识库", lambda: self.goto(4))
+        item("nodes", "项目知识库", self.open_library).setToolTip("Ctrl+Shift+K")
         item("book", "引擎资料库", lambda: self.goto(7))
         self.recent = QListWidget()
         self.recent.setObjectName("list")
@@ -874,7 +875,7 @@ class Shell:
         self.project.setMaximumWidth(max(200, available - 175))
         self.shade.setGeometry(self.rect())
         checks = (960, 634) if self.tabs["review_transfers"].isChecked() else (836, 538)
-        width, height = {0: checks, 3: (968, 568), 8: (700, 595)}.get(
+        width, height = {0: checks, 3: (968, 568), 4: (968, 646), 8: (700, 595)}.get(
             self.overlay_index, (850, 580)
         )
         width = min(width, self.width() - 48)
@@ -891,6 +892,8 @@ class Shell:
             self.prompt.setFocus()
             return
         self.title.setText(self.translated(self.page_names[i]))
+        if i == 4:
+            self.lore.load()
         self.pages.setCurrentIndex(i)
         self.arrange()
         self.shell.setEnabled(False)

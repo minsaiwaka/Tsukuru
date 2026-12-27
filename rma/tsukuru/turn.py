@@ -10,6 +10,15 @@ from copy import deepcopy
 from .answer_checks import ground, facts, correction, validate_answer, brief_result
 from .catalog import LIVE, editing, registry, tool, validate
 from .journal import proof
+from .execution import (
+    BATCH,
+    EDITORS,
+    agenda,
+    batch_schema,
+    eligible,
+    recovery,
+    stage_plan,
+)
 from .contracts import validate_goals, stage_checked, goals_for
 from .orchestration import (
     FORGE,
@@ -186,6 +195,16 @@ class Turn:
         visible_names = [
             k for k in self.defs if not (understanding["readOnly"] and restricted(k))
         ]
+        if eligible(
+            dict(
+                work=work,
+                understanding=understanding,
+                text=text,
+                assignment=stage,
+                readOnly=readonly,
+            )
+        ):
+            visible_names.append(BATCH)
         info = self.p.info()
         info["maps"] = info["maps"][:120]
         info["pending"] = info["pending"][-10:]
@@ -265,6 +284,9 @@ class Turn:
                 self.defs.pop(name, None)
 
     def align_tools(self):
+        self.defs.pop(BATCH, None)
+        if eligible(self.j):
+            self.defs[BATCH] = batch_schema()
         # The normal creation tool replaces a whole enemy. A scoped stat request
         # exposes only the fields needed to patch an existing record.
         if "draft_foe" not in self.defs:
@@ -313,6 +335,14 @@ class Turn:
 
     async def prepare_request(self):
         """Resolve deterministic project reads before asking the model to decide."""
+        for _ in range(4):
+            await self._observe()
+            if not self.j["steering"]:
+                return self.wire()
+            self.round -= 1
+        raise Pause("指令持续变化，请确认最新要求后继续。")
+
+    async def _observe(self):
         self.prepare(refresh=False)
         j = self.j
         for row in j.get("work", [])[:12]:
@@ -323,6 +353,7 @@ class Turn:
             if (
                 name
                 not in {
+                    "database",
                     "route_trials",
                     "explore_event",
                     "inspect_map",
@@ -381,21 +412,16 @@ class Turn:
             j["trace"].append(trace)
             self.emit(trace)
             self.save()
-        if j["steering"]:
-            self.round -= 1
-            return self.prepare()
-        return self.wire()
 
     def wire(self):
         j = self.j
         messages = request_context(j, self.reduced)
         if j.get("work") or j.get("steered") or j.get("correction"):
+            current = agenda(self.p, j)
             state = dict(
                 requiredGoals=goals_for(j.get("work", [])),
-                steps=[
-                    dict(row, status=check_row(self.p, row, j["evidence"]))
-                    for row in j.get("work", [])
-                ],
+                execution=current.view(),
+                steps=current.steps,
                 observations=[
                     dict(
                         tool=o["row"]["tool"],
@@ -406,6 +432,8 @@ class Turn:
                     if o["revision"] == self.p.rev and o["row"] in j.get("work", [])
                 ],
             )
+            if j.get("recovery") and j["failures"]:
+                state["recovery"] = j["recovery"]
             if j.get("correction"):
                 state["correction"] = correction(
                     state["steps"],
@@ -421,9 +449,10 @@ class Turn:
                 + dump(state),
             )
             messages = [header, *messages[1:]]
-        return encode(
-            self.api, self.token, messages, shortlist(self.defs, j, self.reduced)
-        )
+        defs = self.defs
+        if BATCH in defs and not agenda(self.p, j).token:
+            defs = {k: v for k, v in defs.items() if k != BATCH}
+        return encode(self.api, self.token, messages, shortlist(defs, j, self.reduced))
 
     def prepare(self, refresh=True):
         self.state()
@@ -450,6 +479,7 @@ class Turn:
             j["steered"] = True
             j["repairs"] = []
             j.pop("correction", None)
+            j.pop("recovery", None)
 
             if FORGE.search(QUOTES.sub(" ", "\n".join(j["steering"]))):
                 enabled = "forge" in refinement["intents"]
@@ -457,14 +487,29 @@ class Turn:
                 j["forgeEnabled"] = enabled
                 if not enabled:
                     j["selected"] = [k for k in j["selected"] if k not in FORGE_TOOLS]
+            stop_edits = bool(
+                re.fullmatch(
+                    r"\s*(?:请|先|暂时|这次|本轮)*(?:取消|停下|撤销|停止|算了|别做了|不要了|cancel|stop|undo)(?:本轮|这次|所有|全部|的|操作|修改|改动|任务|草稿|编辑|吧|了|[。！!.\s])*",
+                    QUOTES.sub(" ", instruction),
+                    re.I,
+                )
+            )
             j["explicitReadOnly"] = (
-                j.get("explicitReadOnly", j.get("readOnly", False))
+                stop_edits
+                or j.get("explicitReadOnly", j.get("readOnly", False))
                 or refinement["readOnly"]
             )
             j["readOnly"] = j["explicitReadOnly"] or j.get("readOnly", False)
             redirected = bool(
                 re.search(
-                    r"改成|改为|改到|改至|调到|调整为|设为|换成|改用|弄错了|改一下|换一个|改查|先别|取消|instead|rather than|wrong target",
+                    r"改成|改为|改到|改至|调到|调整为|设为|换成|改用|不对|说错|更正|弄错了|改一下|换一个|改查|先别|取消|instead|rather than|wrong target",
+                    QUOTES.sub(" ", instruction),
+                    re.I,
+                )
+            )
+            additive = bool(
+                re.search(
+                    r"另外|还要|顺便|追加|也把|also|as well|in addition",
                     QUOTES.sub(" ", instruction),
                     re.I,
                 )
@@ -475,9 +520,21 @@ class Turn:
                 and (
                     valid_ref(self.e.project, refinement.get("subject"))
                     or "battle" in refinement["intents"]
+                    or any(
+                        refinement.get(k)
+                        for k in (
+                            "missingMaps",
+                            "ambiguous",
+                            "missingEvent",
+                            "partial",
+                            "multiple",
+                        )
+                    )
                 )
                 and not j["assignment"]
-                and not re.search("另外|还要|顺便|追加|也把|also", instruction, re.I)
+                or not j["assignment"]
+                and goals_for(j.get("work", []))
+                and additive
             ) and len(j["log"]) > self.base:
                 self.p = self.e.project.fork()
                 j["log"] = j["log"][: self.base]
@@ -489,7 +546,16 @@ class Turn:
                 self.emit(dict(type="status", label="已撤回本轮修改，按新指令继续。"))
             j["recentCalls"] = []
             j["loopWarnings"] = 0
-            if "battle" in refinement["intents"] or any(
+            if stop_edits:
+                j.update(
+                    work=[],
+                    goals=[],
+                    todos=[],
+                    failures={},
+                    activeText=instruction,
+                    understanding=refinement,
+                )
+            elif "battle" in refinement["intents"] or any(
                 refinement.get(k)
                 for k in (
                     "subject",
@@ -501,6 +567,7 @@ class Turn:
                 )
             ):
                 j["understanding"] = refinement
+                j["previousText"] = j.get("activeText", j["text"])
                 j["activeText"] = instruction
                 if not j["assignment"] and not self.api["plain"]:
                     rows, readonly = plan(self.p, refinement, instruction)
@@ -508,11 +575,23 @@ class Turn:
                         j["readOnly"] = False
                     elif readonly:
                         j["readOnly"] = True
-                    if re.search(
-                        r"也|另外|顺便|还要|追加|also|as well|in addition",
-                        instruction,
-                        re.I,
+                    if additive and not any(
+                        refinement.get(k)
+                        for k in (
+                            "unresolvedStep",
+                            "missingMaps",
+                            "ambiguous",
+                            "missingEvent",
+                            "partial",
+                        )
                     ):
+                        if not j["explicitReadOnly"] and goals_for(j.get("work", [])):
+                            j["readOnly"] = False
+                        j["goals"] = []
+                        j["failures"] = {}
+                        j["activeText"] = (
+                            j.get("previousText", j["text"]) + "\n" + instruction
+                        )
                         rows = [
                             *j.get("work", []),
                             *[r for r in rows if r not in j.get("work", [])],
@@ -533,6 +612,7 @@ class Turn:
             if j["readOnly"]:
                 j["work"] = [r for r in j.get("work", []) if not restricted(r["tool"])]
             j["understanding"]["readOnly"] = j["readOnly"]
+            self.align_tools()
             # Replace stale target and tool names in the system payload on steering.
             system = j["messages"][0]["content"]
             prefix, _, raw = system.rpartition("\n")
@@ -548,7 +628,6 @@ class Turn:
             j["messages"][0]["content"] = prefix + "\n" + dump(info)
             j["messages"].append(dict(role="user", content=instruction))
             j["steering"] = []
-            self.align_tools()
         self.save()
         if refresh:
             return self.wire()
@@ -568,6 +647,8 @@ class Turn:
                 > 1
             )
             j["pending"] = deepcopy(message["tool_calls"])
+            names = [item["function"]["name"] for item in j["pending"]]
+            j["mixedBatch"] = BATCH in names and sum(restricted(n) for n in names) > 1
             self.save()
             return self.state()
         stage = j["assignment"]
@@ -629,6 +710,8 @@ class Turn:
                 "找不到事件 · M{mapId} E{eventId}".format(**v)
                 for v in j["understanding"]["missingTargets"]
             )
+        if not stage and j.get("understanding", {}).get("ambiguous") and not rows:
+            issues.append("找到多个候选事件，请确认地图和事件编号。")
         if j.get("understanding", {}).get("unresolvedStep"):
             issues.append("请确认目标。" + j["understanding"]["unresolvedStep"][:200])
         if rows:
@@ -736,10 +819,18 @@ class Turn:
         j = self.j
         p = self.p
         check(name in self.defs, "当前任务未启用 " + name)
+        if (
+            j.get("readOnly")
+            and restricted(name)
+            and j.get("understanding", {}).get("ambiguous")
+        ):
+            raise ValueError("多个候选或同名事件，请确认地图和事件编号。")
         check(
             not (j.get("readOnly") and restricted(name)), "本轮只读，请保留工程原样。"
         )
         validate(self.defs[name]["parameters"], a)
+        if name == BATCH:
+            return await stage_plan(self, a["planId"])
         if name == "select_tools":
             allowed = [
                 k for k in self.defs if not (j.get("readOnly") and restricted(k))
@@ -858,6 +949,21 @@ class Turn:
             j["log"].append(entry)
             return dict(result, delivery="draft", writtenToDisk=False)
         result = await asyncio.to_thread(tool, p, name, a)
+        if name == "database" and a.get("table") == "Enemies" and a.get("id"):
+            from .contracts import STAT_KEYS
+
+            result = dict(
+                attributes=[
+                    dict(
+                        id=r["id"],
+                        name=r["name"],
+                        values=dict(zip(STAT_KEYS, r["params"])),
+                    )
+                    for r in result["rows"]
+                    if r.get("params")
+                ],
+                **result,
+            )
         if name == "verify":
             result.update(
                 delivery="draft" if len(j["log"]) > self.base else "unchanged",
@@ -901,9 +1007,23 @@ class Turn:
             if j["steering"]:
                 result = dict(error="用户已补充指令，此调用已取消。")
             else:
+                check(
+                    not (j.get("mixedBatch") and restricted(name)),
+                    "整批执行与单独写操作冲突，请只选一种。",
+                )
                 result = await self.dispatch(name, a)
             if "error" not in result:
                 j["failures"].pop(name, None)
+                if name == BATCH:
+                    for key in (*EDITORS, "set_goals"):
+                        j["failures"].pop(key, None)
+                if name in EDITORS and not any(
+                    step["status"] != "done" and step["tool"] in EDITORS
+                    for step in agenda(self.p, j).steps
+                ):
+                    j["failures"].pop(BATCH, None)
+                if not j["failures"]:
+                    j.pop("recovery", None)
         except (
             ValueError,
             TypeError,
@@ -915,6 +1035,8 @@ class Turn:
         ) as exc:
             result = dict(error=str(exc)[:280])
             j["failures"][name] = name + " · " + result["error"]
+            j["recovery"] = recovery(self.p, j, name, result["error"])
+            result["recovery"] = j["recovery"]
         j["effect"] = ""
         j["pending"].pop(0)
         r = (
@@ -1036,7 +1158,8 @@ class Turn:
         check(self.p.stamp() == stamp, "任务期间工程已变化，本轮草稿未提交。")
         changes = dialogue_rows(self.j.get("work", []))
         if len(self.j["log"]) > self.base and (
-            self.j.get("readOnly")
+            (bool(changes) and bool(self.j["issues"]))
+            or self.j.get("readOnly")
             or (
                 any(r.get("goal") for r in self.j.get("work", []))
                 and (

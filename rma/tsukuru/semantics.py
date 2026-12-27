@@ -10,20 +10,27 @@ REFERENCE = re.compile(
 )
 SPEECH = r"(?:让|叫|请)\s*(?:他|她|它|对方|这位(?:角色|村民)|该角色|这个人|这名NPC)\s*(?:改口|改为|改成|再)?\s*(?:说|讲|回答|回复|回应|道)"
 REPLACE_VERB = (
-    r"(?:改成|改为|换成|替换为|替换成|对白为|台词为|\bto\b|\bwith\b|" + SPEECH + r")"
+    r"(?:改成|改为|换成|换为|换作|更新为|变更为|写为|写成|改写成|改写为|改作|设为|设成|调整为|替换为|替换成|对白为|台词为|\bto\b|\bwith\b|"
+    + SPEECH
+    + r")"
 )
-REPLACEMENT = re.compile(REPLACE_VERB + r'\s*[:：]?\s*[「“"『]([^”」"』]+)', re.I)
+REPLACEMENT = re.compile(
+    REPLACE_VERB + r'\s*[:：]?\s*[「“"『]([^”」"』]+)[”」"』]', re.I
+)
+PREFIX_LITERAL = re.compile(
+    r'(?:用|拿|使用)\s*[「“"『]([^”」"』]+)[”」"』]\s*(?:来)?(?:替换|换掉|代替)'
+)
 EDIT = re.compile(
-    r"修改|改为|改成|换成|替换|换掉|改一下|编辑|改写|改.{0,28}(?:对白|台词)|\b(?:change|replace|edit|rewrite|update)\b|"
+    r"修改|更新|变更|改为|改成|换成|换为|换作|写为|写成|台词为|对白为|改作|设为|设成|调整为|替换|换掉|改一下|编辑|改写|改.{0,28}(?:对白|台词)|\b(?:change|replace|edit|rewrite|update)\b|"
     + SPEECH,
     re.I,
 )
 DEST_VERB = re.compile(
-    r"(?:改|调|挪|移|换|设|修正|修复|调整|修改|重设|设置|指向|移到|传送|送)(?:成|为|到|至|往|去|向)?\s*[:：]?\s*(?=(?:目标|目的地|落点|地图|M\s*#?\s*\d|\d+\s*号地图|坐标|\(|map\b|[\d]+\s*,))|\b(?:to|into|destination)\s+(?=map\b|m\d|\()",
+    r"(?:改|调|挪|移|换|设|修正|修复|调整|修改|重设|设置|指向|移到|变更|更新|传送|送)(?:成|为|到|至|往|去|向)?\s*[:：]?\s*(?=(?:目标|目的地|落点|地图|M\s*#?\s*\d|\d+\s*号地图|坐标|\(|map\b|[\d]+\s*,))|\b(?:to|into|destination)\s+(?=map\b|m\d|\()",
     re.I,
 )
 TRANSFER_WRITE = re.compile(
-    r"(?:把|将).{1,40}传送(?:到|至|去)|修改|修好|修正|修复|重设|设置|调整|重定向|改|换成|挪到|移到|移至|设为|指向改|改指向|(?:change|set|move|fix|repair|retarget|update|redirect)\b",
+    r"(?:把|将).{1,40}传送(?:到|至|去)|修改|修好|修正|修复|重设|设置|调整|重定向|更新|变更|改|换成|挪到|移到|移至|设为|指向改|改指向|(?:change|set|move|fix|repair|retarget|update|redirect)\b",
     re.I,
 )
 POINT = re.compile(
@@ -46,6 +53,12 @@ def reference_ids(text):
     return result[:12]
 
 
+CORRECTION = re.compile(
+    r"(?:不对|讲错了?|说错了?|搞错了?|口误|改一下主意|改主意了?|写错了?|更正(?:一下)?|纠正(?:一下)?|改口|弄错了|应该是|正确的是|以最后.{0,4}为准|\b(?:actually|correction|instead)\b)",
+    re.I,
+)
+
+
 def source_and_destination(q):
     """Keep the target map out of source-event matching."""
     if not TRANSFER_WRITE.search(q) or not re.search(
@@ -63,8 +76,10 @@ def source_and_destination(q):
             )
         )
     if markers:
-        last = markers[-1]
-        return q[: last.start()], q[last.end() :]
+        # Keep the original source. Competing destinations must be resolved
+        # explicitly, never by silently selecting the last pair of coordinates.
+        first = markers[0]
+        return q[: first.start()], q[first.end() :]
     return q, None
 
 
@@ -77,7 +92,7 @@ LEVELS = re.compile(
 )
 CLASS = re.compile(r"(?:职业|class)\s*#?\s*(\d+)", re.I)
 ENEMY = re.compile(
-    r"(?:敌人|敌方|敌方单位|怪物|enemy)\s*#?\s*(\d+)|(?<!\d)(\d+)\s*号(?:敌人|怪物)",
+    r"(?:敌人|敌方单位|敌方|怪物|enemy)\s*(?:(?:编号|id)\s*[:：]?)?\s*#?\s*(\d+)|(?<!\d)(\d+)\s*号(?:敌人|怪物)",
     re.I,
 )
 

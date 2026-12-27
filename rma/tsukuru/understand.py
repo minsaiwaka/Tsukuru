@@ -7,7 +7,10 @@ from .orchestration import READ_ONLY, intents
 from .project import active, at
 from .semantics import (
     EDIT,
+    CORRECTION,
+    ENEMY,
     REPLACEMENT,
+    PREFIX_LITERAL,
     QUOTES,
     REPLACE_VERB,
     source_and_destination,
@@ -118,7 +121,7 @@ def _resolve(p, text, aliases=(), history=(), selected=None):
     )[0]
     groups = intents(unquoted)
     create = bool(NPC.search(unquoted))
-    if create:
+    if create or PREFIX_LITERAL.search(text):
         subject = unquoted
     if (
         re.search(r"改成|改为|换成|替换为|对白为|台词为", unquoted)
@@ -355,7 +358,7 @@ SEPARATOR = re.compile(
     re.I,
 )
 PRESERVE = re.compile(
-    r"^(?:其余|其他|但|并|请|也|都|先|只)*\s*(?:不要|别|不许|禁止|不能|不|无需|不用).{0,4}(?:动|改|编辑|碰)|^(?:don't|do not|never)\s+(?:touch|edit|change|modify)\b",
+    r"^(?:其余|其他|其它|别的|数值|属性|字段|参数|数据|内容|但|并|请|也|都|先|只)*\s*(?:不要|别|不许|禁止|不能|不|无需|不用).{0,4}(?:动|改|编辑|碰)|^(?:don't|do not|never)\s+(?:touch|edit|change|modify)\b",
     re.I,
 )
 
@@ -392,9 +395,97 @@ def clauses(text):
         yield text[start:].strip()
 
 
+# Separate presentation preferences and protected fields from the targets.
+# Only complete clauses may be lifted. Names, dialogue and coordinates remain
+# intact, and a protection can never open up general-purpose editing tools.
+BOUNDARY = re.compile(r"[，,；;。！？!?\n]+")
+OTHER = r"(?:其余|其他|其它|别的|剩下的)(?:一切|所有|任何|的|字段|数据|数值|属性|参数|部分|内容|东西|设置|设定|地方|项目|信息|项|值){0,5}"
+LANDING_FIELDS = r"(?:传送的?)?(?:朝向|方向|面向|淡入淡出|淡出淡入|淡入|淡出|过渡)(?:效果|设置|方式)?(?:和|跟|与|及|、)?"
+LIMITED = re.compile(
+    r"(?:在|但|你|并|也|请|务必|同时|除了这些|只要){0,5}(?:(?:不要|别|不许|不|无需|不用)(?:改动|修改|更改|碰|动|改变|变动|改)\s*(?P<after>"
+    + OTHER
+    + "|(?:"
+    + LANDING_FIELDS
+    + r"){1,3})|"
+    r"(?:保留|保持)?(?P<before>"
+    + OTHER
+    + "|(?:"
+    + LANDING_FIELDS
+    + r"){1,3})(?:的|都|全部|一律|请|仍|照旧|不要|不|别|无需|不用|保持|维持|保留|原样|不变|修改|更改|改动|改|碰|动|变|改变|原状){1,8})(?:的前提下|就行|即可|吧)?"
+)
+DELIVERY = re.compile(
+    r"(?:(?:请|麻烦|劳烦|希望|帮我|并|将|这|把|能|可否|能否|两项|两处|两个|两条|都|同时|一起|一并|合并|更改|修改|改动|仅|只|先|做成|生成|创建|写成|制作|保存为|作为|做|做个|留|出|变|一份|一个|个|份|\s){0,13}(?:草稿|draft)(?:生成|即可|就行了?|可以吗|吗|吧|\s){0,4})"
+    r"|(?:在|请|并|用|要求|最后|简单|简短|简明|简要|直接|一句话|回复|回答|答复|报告|点|说明|即可|的前提下){1,10}"
+    r"|引号(?:里|内|中)(?:的|只是|是|仅是|仅为|就是|只有){1,4}(?:原文|内容|台词|对白|文本)",
+    re.I,
+)
+GLOBAL_GUARD = re.compile(
+    r"(?:请|先|暂时|就|只需|但|都|全程|本次|本轮|务必|仅|也|仍然|保证|要求){0,5}(?:只读|只查看|仅查询|不执行|不修改|(?:工程|项目|游戏|文件)(?:别改|不改|不动|别动|保持原样|保持不变|不用改)|保持(?:工程|项目|游戏|文件)(?:不变|原样)|(?:不要|别|不许|先别|不|禁止|无需)(?:碰|改动|修改|动|改|编辑|更改|写入)(?:任何|整个|游戏|当前|本地|原有|的|工程|项目|文件|数据|内容|东西|草稿){0,6})"
+)
+
+
+def qualifiers(text):
+    # Mask without changing character offsets.
+    masked = QUOTES.sub(lambda m: " " * len(m[0]), text)
+    masked = re.sub(r"\d+\s*[,，、]\s*\d+", lambda m: " " * len(m[0]), masked)
+    start = 0
+    kept = []
+    protected = set()
+    guard = False
+    removed = False
+    for stop in [*BOUNDARY.finditer(masked), None]:
+        end = stop.start() if stop else len(text)
+        part = text[start:end].strip()
+        start = stop.end() if stop else end
+        if not part:
+            continue
+        limitation = LIMITED.fullmatch(part)
+        if GLOBAL_GUARD.fullmatch(part):
+            guard = True
+        elif limitation and re.search("不|别|无需|保持|保留|原样|照旧|维持", part):
+            protected.add("transfer" if re.search("向|淡|过渡", part) else "other")
+        elif DELIVERY.fullmatch(part):
+            removed = True
+        else:
+            kept.append(part)
+    return (
+        ("，".join(kept) if protected or guard or removed else text),
+        protected,
+        guard,
+    )
+
+
 def understand(p, text, aliases=(), history=(), selected=None):
+    if len(text) <= 6000 and BOUNDARY.search(text):
+        core, protected, guard = qualifiers(text)
+        if core and core != text:
+            request = _understand(p, core, aliases, history, selected)
+            # Do not drop an actual prohibition or a requested global check.
+            if guard or (not protected and READ_ONLY.search(QUOTES.sub(" ", text))):
+                request["readOnly"] = True
+            if protected:
+                request["preserveFields"] = sorted(protected)
+            request.setdefault("positiveText", core)
+            return request
+    return _understand(p, text, aliases, history, selected)
+
+
+def _understand(p, text, aliases=(), history=(), selected=None):
     """Bind each independently actionable clause to its own project references."""
     base = _resolve(p, text, aliases, history, selected)
+    # A revision of a quoted literal can inherit the same subject. Do not
+    # treat a second named object as a correction of the first.
+    literals = list(REPLACEMENT.finditer(text))
+    if len(literals) == 2 and base.get("subject") and not base["readOnly"]:
+        middle = text[literals[0].end() : literals[1].start()]
+        if CORRECTION.search(middle) and re.fullmatch(
+            r"(?:应该|还是|请|再|最后|实际|直接|把它|改成|改为|用|是|[\s，。,;；!！:：])*",
+            CORRECTION.sub("", middle),
+        ):
+            base["positiveText"] = (
+                text[: literals[0].start()] + text[literals[1].start() :]
+            )
+            return base
     if base["createNpc"] or "forge" in base["intents"] or len(text) > 6000:
         return base
     parts = list(clauses(text))
@@ -418,6 +509,20 @@ def understand(p, text, aliases=(), history=(), selected=None):
         if len(parts) < 2 or any(s in protected for s in parts):
             return base
         protected = []
+    if protected and all(
+        re.fullmatch(
+            r"(?:请|但|其他|其余|别的|其它|属性|数值|字段|参数|数据|内容|部分|的|都|一律|全部|不要|不许|别|不|动|改|碰|修改|变|保持不变)+",
+            s,
+        )
+        and re.search("其他|其余|别的|其它", s)
+        for s in protected
+    ):
+        positive = [s for s in parts if s not in protected]
+        if len(positive) == 1 and ENEMY.search(positive[0]) and not base["matches"]:
+            scoped = _resolve(p, positive[0], aliases, history, selected)
+            if not scoped["readOnly"]:
+                scoped["statOnly"] = True
+                return scoped
     if protected:
         positive = [s for s in parts if s not in protected]
         if len(positive) != 1 or not EDIT.search(QUOTES.sub(" ", positive[0])):
@@ -458,6 +563,7 @@ def understand(p, text, aliases=(), history=(), selected=None):
         len(base["matches"]) < 2
         and len(list(REPLACEMENT.finditer(text))) < 2
         and not base.get("missingTargets")
+        and not (base["matches"] and ENEMY.search(QUOTES.sub(" ", text)))
         and not re.search(
             r"开关|变量|全工程|all maps|variable|switch|胜率|win rate",
             QUOTES.sub(" ", text),
@@ -473,6 +579,7 @@ def understand(p, text, aliases=(), history=(), selected=None):
             r"(?:仅|先|只|请|做成|保存为|生成|创建|做|加入|保留为|产出|提交)*(?:一份)?草稿"
             r"|(?:简单|简短|简要|直接|最后|请|用一句话)*(?:答复|报告|回复|回答|说明|汇报)(?:步数|新旧|改后|原有|交互站位|目的地|落点|坐标|修改结果|结果|和|及|与|、)*"
             r"|(?:交互站位|改后落点|新落点|最短步数|步数|改后坐标)"
+            r"|(?:请|并|再|只|直接|最后|简明|简单|简短|回答|答复|告诉我|返回|列出|给我|汇报|说明|报告|说一下|说清楚|给出|用一句话|附上|提供|标出|最短|路程|路|步数|站位|落点|结果|坐标|新|原|目标|地图编号|交互|的|和|多少步|位置|新版|即可){1,16}"
             r"|(?:核对|检查|确认)(?:坐标|数值|结果)?后(?:简短|简单|直接|简要)?(?:回复|回答|答复)",
             words,
         ):

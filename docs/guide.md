@@ -11,6 +11,7 @@ The project name opens the project menu. Choose **Demo project** for *Fogtown Jo
 | Ctrl + N | Start a new task |
 | Ctrl + O | Open a project |
 | Ctrl + K | Search dialogue, events and database records |
+| Ctrl + Shift + K | Search project memories |
 | Ctrl + B | Toggle the sidebar |
 | Ctrl + Shift + P | Toggle the project panel |
 | Ctrl + , | Open model settings |
@@ -26,6 +27,8 @@ Choose **Local assistant** below the prompt. English and Chinese project queries
 For multi-step model tasks, the assistant can show a checklist and request extra tools. A request such as “Check only, do not edit” blocks writes for that turn. Repeated calls with unchanged results trigger a correction and then a stop if the loop continues.
 
 ## Multi-step tasks
+
+In model mode, try `Change the Newsstand dialogue to "Strong winds today." and increase enemy 1 DEF by 4.` The assistant checks the source records, groups supported edits and reads back the draft. A failed or interrupted batch rolls back as a unit. Confirm changes in **Drafts & backups** before writing to disk.
 
 Try “Check the route to M1E1 and then check the transfer at M1E2.” Follow up with “What does the first one say?” Name each event and quote its new dialogue to stage multiple edits as one undoable batch. Specify the page number or quote the old text if an event has several dialogue blocks.
 
@@ -69,7 +72,9 @@ Use **Drafts & backups** to view diffs, undo the latest batch, save a copy or wr
 
 ## Project memory
 
-Open **Project notes → Rules & aliases** to link names such as `ticket price=single fare`. Different values under either name appear for review. **Project notes** stores settings, sources, revision history and conflicting candidates. Approve a replacement to supersede the previous value. Add synonyms, project rules, notes and feedback. Retrieval combines project-specific records and keyword ranking, with optional vector search for notes. A changed file marks related evidence for review. Test results and human feedback are retrieved for later tasks.
+Press **Ctrl + Shift + K** to search local project memories. Filter by source or tag. Write `[[Harbor]]` in a character note, then open Harbor to find the character under **Backlinks**. Click **＋** to create a missing page. Model requests may include relevant notes as context.
+
+Open **Project library → Rules & aliases** to link names such as `ticket price=single fare`. Different values under either name appear for review. **Project library** stores settings, sources, revision history and conflicting candidates. Approve a replacement to supersede the previous value. Add synonyms, project rules, notes and feedback. Retrieval combines project-specific records and keyword ranking, with optional vector search for notes. A changed file marks related evidence for review. Test results and human feedback are retrieved for later tasks.
 
 ## Checking and editing transfers
 

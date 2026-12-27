@@ -66,6 +66,8 @@ def ground(receipt, result):
                 for r in result["landing"]["rows"]
             ]
         )
+    elif receipt["tool"] == "database" and result.get("attributes"):
+        receipt["fact"] = dict(attributes=result["attributes"])
     elif receipt["tool"] == "battle_trials":
         receipt["fact"] = dict(
             winRate=result.get("winRate"), trials=result.get("trials")
@@ -363,6 +365,32 @@ def validate_answer(p, job, answer, goals):
     base = next(
         (r.get("prior") for r in job.get("work", []) if r["tool"] == "draft_foe"), None
     )
+    query = words(job.get("activeText", job.get("text", "")))
+    if re.search(r"几步|多少[步格]|步数|how many (?:steps|tiles)", query):
+        observed = [r["distance"] for r in evidence if r.get("distance") is not None]
+        if observed and not COUNT.search(text):
+            errors.append("请根据路线回执报告步数。")
+    if not goals and re.search(r"原话|原文|逐字|一字不差|照抄|verbatim", query):
+        from .understand import dialogue_blocks
+
+        for step in job.get("work", []):
+            a = step["args"]
+            if (
+                step["tool"] == "inspect_map"
+                and "eventId" in a
+                and not step.get("transfer")
+            ):
+                blocks = list(dialogue_blocks(p.event(a["mapId"], a["eventId"])))
+                if len(blocks) == 1 and blocks[0]["text"] not in answer:
+                    errors.append("请逐字引用该事件的原文，不要改写。")
+    if not goals and len(evidence) == 1 and evidence[0].get("attributes"):
+        from .contracts import STAT_KEYS
+
+        values = evidence[0]["attributes"][0]["values"]
+        for attr in STAT.finditer(query):
+            key = STAT_KEYS[PARAMS[attr[1].lower()]]
+            if key in values and not re.search(rf"(?<!\d){values[key]}(?!\d)", text):
+                errors.append(f"请核对并报告当前 {key} 数值 {values[key]}。")
     errors.extend(value_checks(p, text, evidence, goals, base))
     for validate in (route_checks, landing_checks):
         errors.extend(validate(p, text, evidence, goals))

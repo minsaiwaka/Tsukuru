@@ -6,6 +6,11 @@
 
 [← Tsukuru](README.md)
 
+## 0.11.5 · Preview
+
+- Improved multi-step requests and corrections. Failed batches now roll back together.
+- Search project memories and follow tags and backlinks with Ctrl + Shift + K.
+
 ## 0.11.4 · Preview
 
 - Ask about different events in the same turn, combine a route check with a transfer edit, and refer back to a previous task when its sources are still current.

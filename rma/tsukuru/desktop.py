@@ -56,7 +56,7 @@ PAGES = [
     "制作助手",
     "制作计划",
     "战斗与经济",
-    "项目记忆",
+    "项目知识库",
     "草稿与备份",
     "任务记录",
     "制作手册",
@@ -773,7 +773,11 @@ class Window(Conversation, Shell, QWidget):
             self.info("装备 ID 请用英文逗号分隔。")
 
     def memory_ui(self):
-        tabs = QTabWidget()
+        from .lore_panel import LorePanel
+
+        tabs = self.memory_tabs = QTabWidget()
+        self.lore = LorePanel(self)
+        tabs.addTab(self.lore, "记忆搜索")
         self.settings_list = QListWidget()
         self.fkey = line("设定名")
         self.fvalue = line("取值")
@@ -825,6 +829,8 @@ class Window(Conversation, Shell, QWidget):
         )
         self.notename = line("笔记标题")
         self.note = QPlainTextEdit()
+        self.notename.setMaxLength(160)
+        self.note.setPlaceholderText("正文、[[关联条目]]、#标签")
         self.notes = choose()
         self.notes.activated.connect(self.load_note)
         tabs.addTab(
@@ -832,14 +838,7 @@ class Window(Conversation, Shell, QWidget):
                 row(
                     self.notes,
                     self.notename,
-                    btn(
-                        "保存笔记",
-                        lambda: self.update_book(
-                            "note",
-                            name=self.notename.text(),
-                            value=self.note.toPlainText(),
-                        ),
-                    ),
+                    btn("保存笔记", self.save_lore, "go"),
                 ),
                 self.note,
             ),
@@ -872,11 +871,78 @@ class Window(Conversation, Shell, QWidget):
         )
         return tabs
 
+    def open_library(self):
+        self.memory_tabs.setCurrentWidget(self.lore)
+        self.goto(4)
+        self.lore.query.setFocus()
+        self.lore.query.selectAll()
+
     def load_note(self):
-        k = self.notes.currentData()
-        if k:
-            self.notename.setText(k)
-            self.note.setPlainText(self.data["journal"]["notes"][k]["text"])
+        self.edit_lore(self.notes.currentData() or "")
+
+    def edit_lore(self, name):
+        records = self.data["journal"]["notes"]
+        current = self.notename.text()
+        unsaved = (
+            self.note.toPlainText() != records.get(current, {}).get("text", "")
+            or self.notename.isModified()
+        )
+        if (
+            unsaved
+            and QMessageBox.question(
+                self,
+                self.L("笔记", "Note"),
+                self.L("放弃未保存的笔记修改？", "Discard unsaved note changes?"),
+            )
+            != QMessageBox.Yes
+        ):
+            self.notes.setCurrentIndex(max(0, self.notes.findData(current)))
+            return
+        self.notes.setCurrentIndex(max(0, self.notes.findData(name)))
+        self.notename.setText(name)
+        self.note.setPlainText(records.get(name, {}).get("text", ""))
+        self.memory_tabs.setCurrentWidget(self.note.parentWidget())
+        (self.note if name else self.notename).setFocus()
+
+    def save_lore(self):
+        name = self.notename.text().strip()
+        records = self.data["journal"]["notes"]
+        if not name:
+            self.notename.setFocus()
+            return
+        if (
+            name in records
+            and self.notes.currentData() != name
+            and QMessageBox.question(
+                self,
+                self.L("笔记", "Note"),
+                self.L("覆盖同名笔记？", "Replace this existing note?"),
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        text = self.note.toPlainText()
+
+        def saved(_):
+            if name != self.notename.text().strip() or text != self.note.toPlainText():
+                return
+            self.notes.setCurrentIndex(self.notes.findData(name))
+            self.notename.setText(name)
+            self.note.document().setModified(False)
+            self.lore.filter.setCurrentIndex(0)
+            self.lore.query.clear()
+            self.lore.load()
+            self.lore.apply(("note", name))
+            self.memory_tabs.setCurrentWidget(self.lore)
+
+        self.action(
+            "production",
+            done=saved,
+            operation="note",
+            revision=self.data["production"]["revision"],
+            name=name,
+            value=text,
+        )
 
     def recall(self):
         async def lookup():
@@ -1140,6 +1206,7 @@ class Window(Conversation, Shell, QWidget):
             self.allow.setChecked(False)
             self.plugins.setChecked(False)
             self.terms.setPlainText(self.ws.note["text"])
+            self.lore.reset()
             self.matches.clear()
             self.prompt.clear()
             self.note.clear()
@@ -1269,6 +1336,8 @@ class Window(Conversation, Shell, QWidget):
                 f"{self.translated(status[r['status']])}   v{r['version']}    {r['key']}    {r['value']}      /   {r['source']}"
             )
         j = d["journal"]
+        if self.overlay_index == 4:
+            self.lore.load()
         self.synonyms.setPlainText("\n".join(" = ".join(v) for v in j["aliases"]))
         fill(
             self.notes,
@@ -1733,6 +1802,56 @@ def launch(project="", demo=False, qa=None):
                             not ws.log and e.project.map(2)["events"] == [None],
                             "Previous draft",
                         )
+                        w.update_book(
+                            "note",
+                            name="夜航公约",
+                            value="每晚退潮前，[[雾灯守夜人]] 会在 [[港口]] 鸣两次钟。 #法令",
+                        )
+                    if n == 41:
+                        w.open_library()
+                        check(w.lore.isVisible(), "Knowledge search")
+                        w.lore.query.setText("东岸")
+                        w.lore.apply()
+                        check(
+                            w.lore.key and w.lore.key[0] == "fact",
+                            "Fact from workspace",
+                        )
+                        w.lore.add.click()
+                        check(w.note.isVisible(), "Note editor")
+                        w.notename.setText("雾灯守夜人")
+                        w.note.setPlainText(
+                            "每晚在 [[港口]] 点灯。 #人物\n日落前，巡查东岸与 [[渡船]]。"
+                        )
+                        w.save_lore()
+                    if n == 42:
+                        panel = w.lore
+                        check(panel.key == ("note", "雾灯守夜人"), "Note persistence")
+                        panel.query.setText("#人物")
+                        panel.apply()
+                        check(len(panel.keys) == 1, "Tag filter")
+                        panel.follow(QUrl("lore:0"))
+                        check(
+                            panel.key[0] == "fact"
+                            and "反向链接" in panel.preview.toPlainText(),
+                            "Backlink",
+                        )
+                        panel.previous()
+                        check(panel.key[0] == "note", "History")
+                        check(
+                            "夜航公约" in panel.preview.toPlainText(), "Incoming link"
+                        )
+                        panel.query.clear()
+                        panel.apply()
+                        check(
+                            w.grab().save(str(path / "library-zh.png")),
+                            "Library screenshot",
+                        )
+                        panel.follow(QUrl("lore:2"))
+                        check(
+                            w.notename.text() == "渡船" and not w.note.toPlainText(),
+                            "Unresolved link",
+                        )
+                        check(not ws.log, "Notes excluded from game edits")
                         (path / "check.json").write_text(
                             dump(
                                 dict(
