@@ -261,3 +261,42 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
         await self.e.call("accept", message=dict(role="assistant", content="已检查"))
         self.assertEqual(self.e.turn.j["issues"], [])
         self.assertEqual(self.e.turn.j["answer"], "已检查")
+
+    async def test_npc_dialogue_apply_and_restore(self):
+        w = self.ws
+        path = self.root / "data/Map002.json"
+        original = path.read_bytes()
+        args = dict(
+            mapId=2,
+            name="小夏",
+            x=8,
+            y=8,
+            text="早。",
+            repeatText="今天好吗？",
+            type="npc",
+        )
+        await w.handle(
+            "manual", dict(sid=w.sid, rev=w.rev, method="draft_event", args=args)
+        )
+        change = dict(
+            mapId=2, eventId=1, page=1, line=1, oldText="早。", text="你好。\n早上好。"
+        )
+        await w.handle(
+            "manual", dict(sid=w.sid, rev=w.rev, method="revise_dialogue", args=change)
+        )
+        self.assertEqual(original, path.read_bytes())
+        await w.load(sid=w.sid)
+        self.assertEqual(len(w.log), 2)
+        report = await w.handle("ask", dict(sid=w.sid, rev=w.rev, text="小夏的台词"))
+        self.assertIn("你好。\n早上好。", report["content"])
+        self.assertIn("今天好吗？", report["content"])
+        await w.handle(
+            "apply", dict(sid=w.sid, rev=w.rev, intent="save-reviewed-draft")
+        )
+        saved = Project(self.root).event(2, 1)["pages"]
+        self.assertEqual(saved[0]["list"][2]["parameters"], ["早上好。"])
+        self.assertTrue(saved[1]["conditions"]["selfSwitchValid"])
+        self.assertEqual(
+            self.e.store.read(w.messages[-1]["folder"] + "/before/data/Map002.json"),
+            original,
+        )

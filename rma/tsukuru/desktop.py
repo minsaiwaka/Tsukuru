@@ -35,6 +35,7 @@ from .engine import Engine
 from .plan import blueprint
 from .providers import ENDPOINTS, configure
 from .shell import Shell, mark
+from .conversation import Conversation, checklist
 from .store import ROOT, Store, check, dump
 from .widgets import (
     STYLE,
@@ -214,7 +215,7 @@ class Login(QDialog):
             self.note.setText(str(ex) or "请核对账户和恢复码。")
 
 
-class Window(Shell, QWidget):
+class Window(Conversation, Shell, QWidget):
     def __init__(self, e, ws, loop):
         super().__init__()
         self.e = e
@@ -226,6 +227,8 @@ class Window(Shell, QWidget):
         self.pause = None
         self.actions = ACTIONS
         self.page_names = PAGES
+        self.selection = None
+        self.local_mode = False
         self.setup_shell()
 
     def launch(self, coro, done=None, msg="处理中…"):
@@ -331,9 +334,11 @@ class Window(Shell, QWidget):
         self.settings.show()
         self.highlight()
         self.coords.setText(f"X {x}   Y {y}")
+        self.selection = None
         for ev in self.canvas.g.m["events"]:
             if (ev["x"], ev["y"]) == (x, y):
                 self.events.setCurrentIndex(self.events.findData(ev["id"]))
+                self.remember_event()
                 break
         self.inspect("inspect_cell", dict(mapId=self.maps.currentData(), x=x, y=y))
 
@@ -545,6 +550,7 @@ class Window(Shell, QWidget):
         body = self.payload(
             **self.config,
             task=uuid4().hex,
+            selection=self.selection,
             grant=self.ws.grant,
             text=self.pause["text"]
             if resume
@@ -575,6 +581,10 @@ class Window(Shell, QWidget):
                 while True:
                     ev = await q.get()
                     t = ev["type"]
+                    if t == "todos":
+                        self.chat.append("<p>" + checklist(ev["todos"]) + "</p>")
+                    if t == "status":
+                        self.info(ev.get("label", ""))
                     if t == "step":
                         self.info(ev["summary"])
                     if t == "delta":
@@ -970,6 +980,7 @@ class Window(Shell, QWidget):
                     "taskId",
                     "stage",
                     "goals",
+                    "todos",
                     "evidence",
                     "playtests",
                     "versions",
@@ -990,6 +1001,13 @@ class Window(Shell, QWidget):
                 if r.get(k)
             )
             rows = [title]
+            for item in r.get("todos", []):
+                rows.append(
+                    {"completed": "✓ ", "in_progress": "● ", "pending": "○ "}[
+                        item["status"]
+                    ]
+                    + item["content"]
+                )
             for ev in r.get("evidence", []):
                 a = ev.get("args") or {}
                 loc = " ".join(
@@ -1077,7 +1095,7 @@ class Window(Shell, QWidget):
         self.plain.setChecked(bool(c.get("plain")))
         self.keep.setChecked(bool(c))
         self.lang.setCurrentIndex(max(0, self.lang.findData(self.ws.language)))
-        self.use_model.setText(c.get("model") or self.L("接入模型", "Connect model"))
+        self.set_local(not c.get("model"))
         em = self.e.store.get("embedding", {})
         self.emburl.setText(em.get("endpoint", ""))
         self.embmodel.setText(em.get("model", ""))
@@ -1106,7 +1124,7 @@ class Window(Shell, QWidget):
                 "language", self.payload(language=self.lang.currentData())
             )
             self.config = c
-            self.use_model.setText(c["model"] or self.L("接入模型", "Connect model"))
+            self.set_local(not c["model"])
 
         self.launch(task(), lambda _: self.info("已保存"))
 
@@ -1116,6 +1134,8 @@ class Window(Shell, QWidget):
         p = self.e.project
         info = d["info"]
         session = d["sid"] != prev.get("sid")
+        if session or d["focus"] != prev.get("focus"):
+            self.selection = None
         if session:
             self.allow.setChecked(False)
             self.plugins.setChecked(False)
@@ -1191,23 +1211,7 @@ class Window(Shell, QWidget):
         self.pause = self.ws.paused.get(self.ws.sid)
         self.resume.setVisible(bool(self.pause))
         self.abandon.setVisible(bool(self.pause))
-        self.chat.setHtml(
-            "".join(
-                '<p style="color:#383838"><b>'
-                + (self.L("你", "You") if m["role"] == "user" else "Tsukuru")
-                + "　"
-                + escape(
-                    self.translated(m.get("state", ""))
-                    + "　"
-                    + self.translated(m.get("delivery", ""))
-                )
-                + "</b></p><p>"
-                + escape(m.get("content", "")).replace("\n", "<br>")
-                + "</p>"
-                for m in d["history"]
-            )
-        )
-        self.chat.verticalScrollBar().setValue(self.chat.verticalScrollBar().maximum())
+        self.show_history(d["history"])
         self.sync_shell(d)
         self.threads.clear()
         self.threads.addItems(
@@ -1344,6 +1348,8 @@ def launch(project="", demo=False, qa=None):
                         )
                 check(w.grab().save(str(path / (name + ".png"))), "Screenshot failed")
 
+            from PySide6.QtCore import QUrl
+
             def test(n=0):
                 if w.busy:
                     QTimer.singleShot(50, lambda: test(n))
@@ -1447,13 +1453,107 @@ def launch(project="", demo=False, qa=None):
                             w.shade.isHidden() and w.prompt.isEnabled(),
                             "Return to chat",
                         )
+                        w.resize(1440, 920)
+                        w.side.show()
+                        w.prompt.setPlainText("How do I get to the Newsstand?")
+                        w.submit_prompt()
+                    if n == 8:
+                        check(
+                            "6 steps" in w.chat.toPlainText(),
+                            w.chat.toPlainText() or w.status.text(),
+                        )
+                        w.prompt.setPlainText("What does it say?")
+                        w.submit_prompt()
+                    if n == 9:
+                        check("晚报" in w.chat.toPlainText(), "English follow-up")
+                        w.locale.setCurrentIndex(0)
+                        w.change_locale()
+                        w.new_task()
+                    if n == 10:
+                        w.prompt.setPlainText("报刊亭怎么走？顺便查一下台词。")
+                        w.submit_prompt()
+                    if n == 11:
+                        check("最短 6 步" in w.chat.toPlainText(), "Path")
+                        w.prompt.setPlainText("那它回访会重复发奖励吗？")
+                        w.submit_prompt()
+                    if n == 12:
+                        check("第 3 次" in w.chat.toPlainText(), "Revisit")
+                        w.follow_link(QUrl("action:0"))
+                        check(
+                            w.selection and w.selection["name"] == "报刊亭", "Map link"
+                        )
+                    if n == 13:
+                        check(w.grab().save(str(path / "assistant-zh.png")), "Screen")
+                        w.prompt.setPlainText(
+                            "在诊所大厅（8，8）放一个叫小夏的护士，说「早上好。」，回访说「今天感觉好些了吗？」"
+                        )
+                        w.submit_prompt()
+                    if n == 14:
+                        w.follow_link(QUrl("action:" + str(len(w.links) - 1)))
+                    if n == 15:
+                        check(
+                            w.editor.name.text() == "小夏"
+                            and w.editor.save.isEnabled(),
+                            w.editor.status.text(),
+                        )
+                        check(
+                            w.editor.again.toPlainText() == "今天感觉好些了吗？",
+                            "Return dialogue",
+                        )
+                        check(w.editor.grab().save(str(path / "npc-zh.png")), "Screen")
+                        w.editor.save.click()
+                    if n == 16:
+                        check(
+                            ws.log and not w.editor.isVisible(),
+                            w.editor.status.text() or w.status.text(),
+                        )
+                        check(
+                            any(
+                                v and v["name"] == "小夏"
+                                for v in e.project.map(2)["events"]
+                            ),
+                            "NPC",
+                        )
+                        w.action("undo")
+                    if n == 17:
+                        check(not ws.log, "Undo NPC")
+                        w.goto(1)
+                        w.prompt.setPlainText("把报刊亭的台词改成「明天再来吧。」")
+                        w.submit_prompt()
+                    if n == 18:
+                        w.follow_link(
+                            QUrl(
+                                "action:"
+                                + str(
+                                    next(
+                                        i
+                                        for i in range(len(w.links) - 1, -1, -1)
+                                        if w.links[i][0]["op"] == "edit"
+                                    )
+                                )
+                            )
+                        )
+                    if n == 19:
+                        check(
+                            w.editor.text.toPlainText() == "明天再来吧。",
+                            "New dialogue",
+                        )
+                        w.editor.save.click()
+                    if n == 20:
+                        check(
+                            ws.log and not w.editor.isVisible(),
+                            w.editor.status.text() or w.status.text(),
+                        )
+                        w.action("undo")
+                    if n == 21:
+                        check(not ws.log, "Undo dialogue")
                         (path / "check.json").write_text(
                             dump(
                                 dict(
                                     version=__version__,
                                     ok=True,
                                     engine="Python",
-                                    checks=15,
+                                    checks=27,
                                 )
                             ),
                             "utf8",

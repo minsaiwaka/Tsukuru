@@ -87,6 +87,8 @@ def main():
         help="Print the local URL without opening a browser",
     )
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--ask", metavar="QUESTION", help="Ask about the local project")
+    parser.add_argument("--language", choices=["zh-CN", "en"], default="zh-CN")
     group.add_argument("--mcp", action="store_true", help="Serve tools on stdin/stdout")
     group.add_argument(
         "--audit", action="store_true", help="Check events, sprites and plugins"
@@ -144,6 +146,7 @@ def main():
         parser.error("Choose a project or --demo.")
     standalone = bool(
         opts.mcp
+        or opts.ask is not None
         or opts.audit
         or opts.transfers
         or opts.search is not None
@@ -173,6 +176,15 @@ async def execute(opts, standalone):
         info = await engine.call("open", root=project_path(opts.project))
         if opts.mcp:
             return await mcp(engine)
+        if opts.ask is not None:
+            print(
+                json.dumps(
+                    await engine.call("ask", text=opts.ask, language=opts.language),
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return
         if opts.transfers:
             print(
                 json.dumps(await engine.call("transfers"), ensure_ascii=False, indent=2)

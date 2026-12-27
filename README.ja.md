@@ -8,15 +8,17 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>RPG Maker のゲーム制作アシスタント</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe">Windows x64 版をダウンロード</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.0">v0.11.0 Preview</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.1/Tsukuru-0.11.1-windows-x64.exe">Windows x64 版をダウンロード</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.1">v0.11.1 Preview</a> &nbsp;·&nbsp;
   <a href="CHANGELOG.ja.md">変更履歴</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.1/Tsukuru-0.11.1-windows-x64.exe.sha256">SHA-256</a>
 </p>
 
 ![Fogtown Journal](docs/workspace.png)
 
 ## 使い方
+
+ローカルアシスタントは中国語と英語の質問に対応します。デモで「How do I get to the Newsstand?」に続けて「What does it say?」と入力すると、同じイベントの経路と台詞を確認できます。NPC の配置、初回と再訪時の台詞は下書きで確認できます。
 
 1. ローカルアカウントを作成し、復旧コードを保管します。パスワードは 15 文字以上です。
 2. 左下のメニューで **English** を選び、プロジェクト名から **Demo project** を開きます。**Project → Newsstand** で売店への経路、**[Project checks → Transfers](docs/transfers.png)** で Old Signpost の移動先を Clinic Lobby の (8, 8) に変更し、**Add to draft** を押すと帰路も確認できます。

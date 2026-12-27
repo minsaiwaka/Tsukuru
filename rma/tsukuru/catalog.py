@@ -28,6 +28,12 @@ event = {"mapId": pos, "eventId": pos}
 arr = {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 24}
 NEW = [
     definition(
+        "ask_project",
+        "用名称、对白片段或编号查询事件位置、路线、奖励、传送与开关变量引用。只读。",
+        {"query": text, "language": {"type": "string", "enum": ["zh-CN", "en"]}},
+        ["query"],
+    ),
+    definition(
         "review_transfers",
         "检查全工程地图事件页与公共事件的传送指令，列出落点、变量传送、缺少固定去路或回程的地图。按 next 翻页，每页 40 条。地图连接不代表实际可达。",
         {"offset": uint},
@@ -92,6 +98,30 @@ NEW = [
 ]
 SESSION = [
     definition(
+        "write_todos",
+        "分解多步任务，更新整份任务清单。每轮只提交一次，最多一项进行中。清单不代替验收。",
+        {
+            "todos": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 12,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["content", "status"],
+                    "properties": {
+                        "content": {"type": "string", "minLength": 1, "maxLength": 120},
+                        "status": {
+                            "type": "string",
+                            "enum": ["pending", "in_progress", "completed"],
+                        },
+                    },
+                },
+            }
+        },
+        ["todos"],
+    ),
+    definition(
         "set_goals",
         "写入前登记必验目标列表。kind 支持 valid_transfers(mapId)、event(mapId,x,y,name)、dialogue(mapId,eventId,page,line,text)、tile(mapId,x,y,layer,value)、transfer、stat、actor、story、learning、file、world(title,start数组,maps数量)、page(mapId,eventId,page,fields)、enemy(enemyId,name,params)。",
         {"goals": arr},
@@ -123,7 +153,7 @@ SESSION = [
     ),
 ]
 LEGACY = set(
-    "rgss_playtest project inspect_map audit verify sprites references review_story review_game pathfind journey inspect_cell event_contact trace_quest simulate_events map_grid revise_tile revise_page revise_dialogue revise_event draft_event draft_link asset_catalog read_skill knowledge rm_guide database map_layout review_transfers experience_review route_trials explore_event vault_search vault_read".split()
+    "rgss_playtest ask_project project inspect_map audit verify sprites references review_story review_game pathfind journey inspect_cell event_contact trace_quest simulate_events map_grid revise_tile revise_page revise_dialogue revise_event draft_event draft_link asset_catalog read_skill knowledge rm_guide database map_layout review_transfers experience_review route_trials explore_event vault_search vault_read".split()
 )
 LIVE = {
     "rgss_playtest",
@@ -315,6 +345,10 @@ def assets(p, name, a):
 def tool(p, name, a):
     if editing(name):
         return p.stage(name, a)
+    if name == "ask_project":
+        from .ask import ask
+
+        return ask(p, a["query"], language=a.get("language", "zh-CN"))
     if name == "project":
         return p.info()
     if name == "search_project":

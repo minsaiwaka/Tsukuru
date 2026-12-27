@@ -100,6 +100,15 @@ def check_goal(p, g):
         )
     c = at(cs, g["line"] - 1)
     if k == "dialogue":
+        if c["code"] == 101:
+            end = g["line"]
+            while end < len(cs) and cs[end]["code"] == 401:
+                end += 1
+            return (
+                end > g["line"]
+                and "\n".join(v["parameters"][0] for v in cs[g["line"] : end])
+                == g["text"]
+            )
         return c["code"] == 401 and c["parameters"][0] == g["text"]
     if k == "transfer":
         cell(p.map(g["toMap"]), g["toX"], g["toY"])

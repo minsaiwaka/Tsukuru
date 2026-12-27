@@ -1,3 +1,51 @@
+# Tsukuru 0.11.1 验证记录
+
+[使用手册](guide.zh-CN.md) · [User guide](guide.md) · [任务理解测试](../rma/test/test_assistant.py) · [对照脚本](../rma/test/agent_comparison.py)
+
+## 发布前复核
+
+Windows x64、CPython 3.12，使用同一份代码连续运行三次完整测试。发布程序在 PATH 仅含 Windows 系统目录的环境中分别自检三次。每次创建临时账户。
+
+| 运行 | 自动化测试 | Windows 单文件版 | Qt 缩放参数 |
+| --- | --- | --- | --- |
+| 第一次 | 81 / 81 | 27 / 27 | 默认 |
+| 第二次 | 81 / 81 | 27 / 27 | 0.75 |
+| 第三次 | 81 / 81 | 27 / 27 | 1.25 |
+
+- **任务理解**　20 项专项测试覆盖中英文、全角编号、别名、对白片段、连续指代、同名选择、多事件、只读、清单冲突、补选工具、重复检测和 MCP。通过本机 HTTP 模拟模型，验证首轮选取、补选、读工具、更新清单和按事件验收。
+- **工程读写**　临时 MV 工程创建带回访页的角色，修改首段为两行，重开草稿，确认写入前原文件未变。写入后回读事件、独立开关和备份。VX Ace 三份样例副本完成传送修改与回读。
+- **验收与实机**　11 组验收场景和 12 次阶段检查结果均符合预期。MV 1.6.1 临时副本验证两名 NPC 的金币变化、跨地图往返与两组错误落点。
+- **桌面**　覆盖登录、地图、战斗、语言切换、传送修改，以及[中英文对话、地图定位](assistant-zh.png)、[角色和回访页](npc-zh.png)、对白编辑与两次撤销。核对 EXE 中的系统提示、第三方声明及两份新增 MIT 许可证，均与源码逐字节一致。
+
+## Agent 对照
+
+在 v0.11.0 和 v0.11.1 的仓库根目录分别执行同一份 `rma/test/agent_comparison.py`。使用示例工程、全新账户、相同 Chat Completions 参数及固定的工具调用。统计序列化首轮请求正文的 UTF-8 字节数。
+
+| 任务 | 0.11.0 工具数 | 0.11.1 工具数 | 0.11.0 字节 | 0.11.1 字节 |
+| --- | ---: | ---: | ---: | ---: |
+| 报刊亭路线 | 74 | 19 | 52,667 | 18,483 |
+| 路线与回访奖励 | 74 | 26 | 52,685 | 23,688 |
+| 全工程传送 | 74 | 18 | 52,670 | 14,699 |
+| 职业与敌人胜率 | 74 | 21 | 52,682 | 14,717 |
+| 修改报刊亭台词 | 74 | 18 | 52,694 | 14,353 |
+
+五个首轮请求正文合计从 263,398 字节降至 85,940 字节，减少 67.4%。测试范围为请求构造、调度和验收。未测试在线模型的回答质量、延迟和计费。
+
+| 同一工具调用序列 | 0.11.0 | 0.11.1 |
+| --- | --- | --- |
+| 只检查任务中登记目标并尝试新建 NPC | 产生 1 条草稿 | 0 条草稿 |
+| 连续六轮查询相同工程信息 | 未停止 | 首次纠正，再次重复后停止 |
+| 要求验证报刊亭，实际检查旧路标 | 拒绝 | 拒绝 |
+| 要求验证报刊亭，实际检查报刊亭 | 拒绝 | 通过 |
+
+[任务调度](../rma/tsukuru/orchestration.py)参考 LangChain 的工具选择与任务清单，以及 OpenHands SDK 的重复检测。[出处及许可证](../rma/THIRD_PARTY_NOTICES.md)记录了具体提交。Tsukuru 根据工程对象和任务类型提供首批工具，模型可用 `select_tools` 补充定义。循环判定同时比较工具参数和返回结果。验收使用当前工程版本的实际回执。
+
+## English summary
+
+Three full runs passed 81 tests each. The shipping Windows executable passed 27 desktop checks at three Qt scale settings. Across five fixed demo tasks the first requests contained 18–26 tools, down from 74. The comparison uses recorded tool sequences and a local model fixture. Hosted model quality and latency were outside the test scope.
+
+---
+
 # Tsukuru 0.11.0 验证记录
 
 [使用手册](guide.zh-CN.md) · [User guide](guide.md) · [测试代码](../rma/test)

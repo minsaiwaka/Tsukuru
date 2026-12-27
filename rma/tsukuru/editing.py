@@ -18,6 +18,14 @@ def cmd(n, *args, d=0):
     return dict(code=n, indent=d, parameters=list(args))
 
 
+def check_dialogue_codes(old, new):
+    pattern = r"\\(?:[A-Za-z]+(?:\[[^\]\n]*\])?|[.!|^<>{}$\\])"
+    check(
+        re.findall(pattern, old) == re.findall(pattern, new),
+        "请保留原对白中的控制符。",
+    )
+
+
 def say(p, text, d=0, speaker=""):
     check(text and len(text) <= 4000, "请输入对白。")
     out = []
@@ -406,6 +414,25 @@ def edit(p, name, a):
         if name == "revise_page":
             check(all(pg.get(k) == v for k, v in a["before"].items()), "事件页已变化。")
             pg.update(a["after"])
+        elif name == "revise_dialogue" and c and c["code"] == 101:
+            end = idx + 1
+            while end < len(lines) and lines[end]["code"] == 401:
+                end += 1
+            old = "\n".join(v["parameters"][0] for v in lines[idx + 1 : end])
+            check(end > idx + 1 and old == a["oldText"], "原对白已变化，请重新读取。")
+            new = a["text"]
+            check(new.strip() and new != old, "请输入新的对白。")
+            parts = new.split("\n")
+            check(
+                len(parts) <= 4 or len(parts) <= end - idx - 1, "单个对话框最多四行。"
+            )
+            if p.legacy:
+                check(len(parts) == end - idx - 1, "XP 和 VX Ace 修改时需保留原行数。")
+            check_dialogue_codes(old, new)
+            lines[idx + 1 : end] = [cmd(401, v, d=c["indent"]) for v in parts]
+            return (
+                f"M{mid} E{e['id']} P{a['page']} L{idx + 1}   {old[:90]} → {new[:90]}"
+            )
         elif name == "revise_costume":
             pages = [
                 q for q in e["pages"] if q["image"].get("characterName") == a["old"]
@@ -451,6 +478,9 @@ def edit(p, name, a):
                 c and c["code"] == 401 and c["parameters"][0] == a["oldText"],
                 "对白行不匹配。",
             )
+            if name == "revise_dialogue":
+                check_dialogue_codes(a["oldText"], a["text"])
+                check("\n" not in a["text"], "多行对白请使用对话框起始行。")
             lines[idx : idx + 1] = [
                 cmd(401, v, d=c["indent"]) for v in a["text"].split("\n")
             ]

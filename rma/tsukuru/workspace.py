@@ -173,7 +173,7 @@ class Workspace:
         )
         self.messages = messages
         self.log = log
-        if operation in ("commit", "retarget"):
+        if operation in ("commit", "retarget", "manual"):
             self.project = data["project"]
         self.tasks = data["tasks"] + [t for t in self.tasks if t["sid"] != self.sid]
         title = next(
@@ -446,6 +446,8 @@ class Workspace:
         check(not self.agent, "当前任务尚未结束。")
         if self.sid in self.paused and op in (
             "retarget",
+            "manual",
+            "ask",
             "undo",
             "apply",
             "discard",
@@ -471,10 +473,31 @@ class Workspace:
             "apply",
             "export",
             "retarget",
+            "manual",
+            "ask",
             "undo",
             "local",
         ):
             await self.fresh(b)
+        if op == "ask":
+            text = b["text"]
+            result = await self.call(
+                "ask",
+                text=text,
+                history=self.messages,
+                language=b.get("locale", self.language),
+                selected=b.get("selection"),
+                choice=b.get("choice"),
+            )
+            await self.fresh(b)
+            await self.record(
+                messages=[
+                    *self.messages,
+                    dict(role="user", content=text, local=True),
+                    dict(role="assistant", local=True, **result),
+                ]
+            )
+            return result
         if op == "run":
             return await self.start(b)
         if op == "local":
@@ -578,6 +601,11 @@ class Workspace:
             self.project["focus"] = b["mapId"]
         elif op == "clear":
             await self.load(root=self.root)
+        elif op == "manual":
+            method = b["method"]
+            check(method in ("draft_event", "revise_dialogue"), "不支持此操作。")
+            entry = dict(taskId=uid(), name=method, args=b["args"])
+            await self.record(operation="manual", log=[*self.log, entry])
         elif op == "retarget":
             keys = ("mapId", "eventId", "page", "line", "toMap", "toX", "toY")
             check(all(k in b for k in keys), "请选择传送指令和目标位置。")

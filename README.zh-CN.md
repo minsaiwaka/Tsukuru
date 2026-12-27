@@ -8,15 +8,15 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>RPG Maker 游戏设计与制作助手</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe">下载 Windows x64 版</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.0">v0.11.0 Preview</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.1/Tsukuru-0.11.1-windows-x64.exe">下载 Windows x64 版</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.1">v0.11.1 Preview</a> &nbsp;·&nbsp;
   <a href="CHANGELOG.zh-CN.md">更新日志</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.1/Tsukuru-0.11.1-windows-x64.exe.sha256">SHA-256</a>
 </p>
 
 从一条支线开始。让 Tsukuru 检查玩家能否走到任务点，推演事件分支，再把修改整理成可逐项核对的草稿。
 
-![雾镇手记的对话工作区与地图](docs/workspace.png)
+![雾镇手记的路线、对白和回访结果](docs/assistant-zh.png)
 
 ## 试用《雾镇手记》
 
@@ -24,6 +24,9 @@
 
 | 操作 | 示例结果 |
 | --- | --- |
+| 输入「报刊亭怎么走？顺便查一下台词。」 | 本地助手给出站位、方向和原文，点「地图定位」查看事件。 |
+| 追问「那它回访会重复发奖励吗？」 | 延续上一轮的报刊亭，推演三次访问。 |
+| 输入「在诊所大厅（8，8）放一个叫小夏的护士，说『早上好。』，回访说『今天感觉好些了吗？』」 | [预览角色位置和两段对白](docs/npc-zh.png)，确认后加入草稿。 |
 | 工程 → 报刊亭 | 从出生点到交互位置有三条路线，最短六步。 |
 | 工程检查 → 传送 | 选中旧路标，将不存在的 9 号地图改为诊所大厅，点选 (8, 8) 并加入草稿。复检会提示缺少固定回程。 |
 | 制作 → 战斗与经济 | 5 级学徒对雾林守卫，随机种子 42，模拟 500 场，获胜 298 场。 |
@@ -32,7 +35,7 @@
 
 ## 打开自己的工程
 
-点「打开工程」，选择 RPG Maker 项目文件。工程检查、笔记和模拟可以离线使用。要让助手执行制作任务，在「模型设置」中接入支持工具调用的本地或在线模型。
+点「打开工程」，选择 RPG Maker 项目文件。本地助手可以查路线、查对白、推演奖励、检查传送和编辑角色草稿。跨地图制作与自由描述的任务可在「模型设置」中接入支持工具调用的本地或在线模型。输入框下方可切换助手。
 
 > 检查售票员会不会重复扣款。分别推演购票、取消和再次交谈，先列出涉及的事件页，暂时保留原样。
 

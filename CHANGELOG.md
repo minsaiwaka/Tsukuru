@@ -6,6 +6,15 @@
 
 [← Tsukuru](README.md)
 
+## 0.11.1 · Preview
+
+- Ask the local assistant about event paths, dialogue, repeat rewards, transfers and references. Resolve names, IDs, aliases, dialogue fragments and follow-ups. Choose between duplicate names.
+- Preview NPCs on the map, add a return visit or replace a message block. Fixed dialogue edits at the start of a Show Text command.
+- Load tools by task and request extra definitions on demand. Track subtasks, detect repeated results, block draft writes on read-only requests and verify the specified event and revision.
+- Added CLI `--ask` and MCP `ask_project`.
+
+[User guide](docs/guide.md) · [Validation](docs/validation.md) · [Source credits](rma/THIRD_PARTY_NOTICES.md)
+
 ## 0.11.0 · Preview
 
 - Open **Project checks → Transfers** to find broken destinations, blocked or occupied tiles, variable transfers and maps without a fixed path in or back. Filter by map, event or ID.

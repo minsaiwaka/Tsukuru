@@ -8,10 +8,10 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>A game design and development agent for RPG Maker</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe">Download for Windows x64</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.0">v0.11.0 Preview</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.1/Tsukuru-0.11.1-windows-x64.exe">Download for Windows x64</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.1">v0.11.1 Preview</a> &nbsp;·&nbsp;
   <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.0/Tsukuru-0.11.0-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.1/Tsukuru-0.11.1-windows-x64.exe.sha256">SHA-256</a>
 </p>
 
 Plan a quest, draft its events and test the route a player will take. Tsukuru reads your project files and keeps proposed changes in a draft until you apply them.
@@ -24,6 +24,9 @@ Create a local account with a password of at least 15 characters. Save the recov
 
 | In the demo | What to look for |
 | --- | --- |
+| Ask “How do I get to the Newsstand?” | The local assistant shows the shortest route, coordinates and map actions. |
+| Ask “What does it say?” | The follow-up uses the same event and quotes the original dialogue. |
+| **Create NPC** | Pick a tile, enter first and return-visit messages and review the draft. |
 | **Project → Newsstand** | Three routes lead from the starting tile to the counter. The shortest takes six steps. |
 | **Project checks → Transfers** | Select the Old Signpost, change missing map #009 to Clinic Lobby, pick (8, 8) and add the change to a draft. The next check flags the missing return path. |
 | **Studio → Battle & economy** | A level 5 Apprentice wins 298 of 500 trials against the Mistwood Guard with seed 42. |
@@ -32,7 +35,7 @@ Create a local account with a password of at least 15 characters. Save the recov
 
 ## Work on your game
 
-Choose **Open project** and select the RPG Maker project file. Checks, notes and simulations work offline. For agent tasks, open **Models** and configure a local or hosted model with tool calling.
+Choose **Open project** and select the RPG Maker project file. The local assistant supports project questions, dialogue edits and NPC drafts offline. For open-ended tasks, open **Models** and configure a local or hosted model with tool calling.
 
 > Check whether the ticket seller can charge the player twice. Trace the purchase, cancellation and return visit. Show me the event pages before changing anything.
 

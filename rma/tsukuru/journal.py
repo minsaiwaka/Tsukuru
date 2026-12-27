@@ -66,6 +66,7 @@ def proof(p, evidence, goals=()):
         if r["tool"] in (
             "audit",
             "review_transfers",
+            "ask_project",
             "search_project",
             "references",
             "review_game",

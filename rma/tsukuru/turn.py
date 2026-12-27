@@ -9,6 +9,8 @@ from copy import deepcopy
 
 from .catalog import LIVE, editing, registry, tool, validate
 from .journal import proof
+from .orchestration import observe, restricted, select_names, shortlist, write_todos
+from .understand import understand
 from .providers import configure, encode
 from .review import assess, receipt
 from .store import ROOT, check, dump, now, sha
@@ -118,6 +120,12 @@ class Turn:
             self.limit = min(self.limit, view["limit"])
         query = text if not stage else stage["objective"] + " " + stage["title"]
         context = self.book.lookup(self.p, sid, query, continuing)
+        understanding = understand(
+            self.p, query, self.book.data["aliases"], history, body.get("selection")
+        )
+        visible_names = [
+            k for k in self.defs if not (understanding["readOnly"] and restricted(k))
+        ]
         info = self.p.info()
         info["maps"] = info["maps"][:120]
         info["pending"] = info["pending"][-10:]
@@ -128,6 +136,8 @@ class Turn:
                 dict(
                     language=language,
                     assignment=stage,
+                    understanding=understanding,
+                    availableTools=visible_names if not self.api["plain"] else [],
                     project=info,
                     rules=memory,
                     **context,
@@ -156,6 +166,9 @@ class Turn:
             fingerprint=fingerprint,
             messages=messages,
             assignment=stage,
+            understanding=understanding,
+            readOnly=understanding["readOnly"],
+            todos=[],
             log=deepcopy(log),
             goals=[],
             effect="",
@@ -203,25 +216,22 @@ class Turn:
         self.round += 1
         j = self.j
         if j["steering"]:
+            refinement = understand(
+                self.p, "\n".join(j["steering"]), self.book.data["aliases"]
+            )
+            j["readOnly"] = j.get("readOnly", False) or refinement["readOnly"]
+            j["recentCalls"] = []
+            j["loopWarnings"] = 0
+            if refinement.get("subject") or refinement.get("ambiguous"):
+                j["understanding"] = refinement
+            elif refinement["intents"]:
+                intent = j.setdefault("understanding", {})
+                intent["intents"] = list(
+                    dict.fromkeys(intent.get("intents", []) + refinement["intents"])
+                )
             j["messages"].append(dict(role="user", content="\n".join(j["steering"])))
             j["steering"] = []
-        defs = list(self.defs.values())
-        if self.reduced:
-            allowed = {
-                "select_tools",
-                "project",
-                "search_project",
-                "review_events",
-                "review_transfers",
-                "review_layers",
-                "game_plan",
-                "inspect_map",
-                "verify",
-                "set_goals",
-                *j["selected"],
-                *(j["assignment"] or {}).get("requires", []),
-            }
-            defs = [t for t in defs if t["name"] in allowed]
+        defs = shortlist(self.defs, j, self.reduced)
         self.save()
         return encode(self.api, self.token, j["messages"], defs)
 
@@ -231,6 +241,14 @@ class Turn:
             return self.state()
         j["messages"].append(message)
         if message.get("tool_calls"):
+            j["reply"] = j.get("reply", 0) + 1
+            j["parallelTodos"] = (
+                sum(
+                    c["function"]["name"] == "write_todos"
+                    for c in message["tool_calls"]
+                )
+                > 1
+            )
             j["pending"] = deepcopy(message["tool_calls"])
             self.save()
             return self.state()
@@ -259,7 +277,31 @@ class Turn:
                 if re.search("图层|地形|通行", j["text"])
                 else "audit"
             )
-            stage = dict(requires=[required], mapIds=targets or [self.p.focus])
+            request = j.get("understanding", {})
+            ref = request.get("subject")
+            kinds = request.get("intents", [])
+            required_checks = []
+            if ref and not request.get("createNpc"):
+                if "route" in kinds:
+                    required_checks.append("route_trials")
+                if "event" in kinds and (
+                    "route" not in kinds
+                    or re.search(
+                        "奖励|回访|分支|重复|revisit|reward|branch", j["text"], re.I
+                    )
+                ):
+                    required_checks.append("explore_event")
+            if required_checks:
+                stage = dict(
+                    title="M{mapId} E{eventId}".format(**ref),
+                    requires=required_checks,
+                    mapIds=[ref["mapId"]],
+                )
+            else:
+                stage = dict(
+                    requires=[required],
+                    mapIds=targets or request.get("mapIds") or [self.p.focus],
+                )
         if stage or j["goals"]:
             issues, passed = assess(
                 self.p, stage or {}, j["evidence"], j["goals"], self.base
@@ -298,12 +340,17 @@ class Turn:
                 re.I,
             )
             if claimed or (
-                requested
-                and not re.search(
-                    r"如何|怎样|怎么|建议|方案|不要|how to|explain", j["text"], re.I
+                not j.get("readOnly")
+                and (
+                    requested
+                    and not re.search(
+                        r"如何|怎样|怎么|建议|方案|不要|how to|explain", j["text"], re.I
+                    )
                 )
             ):
                 issues.append("未检测到与任务对应的工程修改。")
+        if j.get("todos") and any(t["status"] != "completed" for t in j["todos"]):
+            issues.append("清单还有未完成的步骤，请核对实际结果并更新清单。")
         issues += list(j["failures"].values())
         answer = message.get("content") or ""
         if not answer.strip():
@@ -337,7 +384,12 @@ class Turn:
                 self.save()
                 return self.state()
         j["issues"] = issues
-        j["answer"] = answer if not issues else "阶段未通过\n" + "\n".join(issues)
+        if answer.startswith("[NEED_INPUT]"):
+            j["answer"] = (
+                answer.removeprefix("[NEED_INPUT]").strip() or "请补充任务信息。"
+            )
+        else:
+            j["answer"] = answer if not issues else "阶段未通过\n" + "\n".join(issues)
         self.save()
         return self.state()
 
@@ -345,10 +397,35 @@ class Turn:
         j = self.j
         p = self.p
         check(name in self.defs, "当前任务未启用 " + name)
+        check(
+            not (j.get("readOnly") and restricted(name)), "本轮只读，请保留工程原样。"
+        )
         validate(self.defs[name]["parameters"], a)
         if name == "select_tools":
-            j["selected"] = list(set(j["selected"] + a["names"]))
-            return dict(tools=[self.defs[k] for k in a["names"] if k in self.defs])
+            allowed = [
+                k for k in self.defs if not (j.get("readOnly") and restricted(k))
+            ]
+            selected = select_names(a["names"], allowed)
+            j["selected"] = list(dict.fromkeys(j["selected"] + selected))[-20:]
+            return dict(tools=[self.defs[k] for k in selected])
+        if name == "write_todos":
+            result = write_todos(j, a["todos"])
+            self.emit(dict(type="todos", todos=deepcopy(j["todos"])))
+            return result
+        if name == "ask_project":
+            from .ask import ask
+
+            intent = j.get("understanding", {})
+            return await asyncio.to_thread(
+                ask,
+                p,
+                a["query"],
+                language=a.get("language", self.language),
+                aliases=self.book.data["aliases"],
+                selected=intent.get("subject")
+                or intent.get("selected")
+                or intent.get("previous"),
+            )
         if name == "recall_project":
             return self.book.lookup(p, self.sid, a["query"])
         if name == "suggest_fact":
@@ -376,6 +453,21 @@ class Turn:
         if name.startswith("vault_"):
             return await self.e.notes(name, a)
         if editing(name):
+            intent = j.get("understanding", {})
+            if name.startswith("revise_") and "eventId" in a and not j["assignment"]:
+                if intent.get("ambiguous"):
+                    names = [v["name"] for v in intent["matches"]]
+                    check(
+                        len(names) == len(set(names))
+                        and intent["matchCount"] == len(names),
+                        "找到多个同名事件，请先确认地图和事件编号。",
+                    )
+                ref = intent.get("subject")
+                if name == "revise_dialogue" and ref and not intent.get("createNpc"):
+                    check(
+                        (a["mapId"], a["eventId"]) == (ref["mapId"], ref["eventId"]),
+                        "对白目标与指定事件不一致，请核对地图和事件编号。",
+                    )
             check(
                 j["goals"] or (j["assignment"] or {}).get("checks"),
                 "先调用 set_goals 登记可检查的目标，再修改工程。",
@@ -469,6 +561,8 @@ class Turn:
                 else data[:13800] + "\n… 结果过长，请缩小范围。",
             )
         )
+        if observe(j, name, a, result):
+            self.emit(dict(type="status", label="检测到重复调用，正在核对任务进度。"))
         self.save()
         return self.state()
 
@@ -487,6 +581,8 @@ class Turn:
             failed=bool(error),
             content=error or j["answer"],
             trace=j["trace"],
+            subject=j.get("understanding", {}).get("subject"),
+            todos=j.get("todos", []),
             readings=j["readings"],
             timeline=j["timeline"],
             changes=0 if error else len(j["log"]) - self.base,
@@ -495,6 +591,16 @@ class Turn:
             playtests=j.get("plays", []),
         )
         msg["delivery"] = "草稿" if msg["changes"] else ""
+        intent = j.get("understanding", {})
+        if intent.get("ambiguous") and j.get("issues") and not error and not stage:
+            msg["actions"] = [
+                dict(
+                    op="clarify",
+                    ref=r,
+                    label="{mapName} · {name}   M{mapId:03} E{eventId:03}".format(**r),
+                )
+                for r in intent["matches"][:8]
+            ]
         if stage:
             msg["stage"] = {
                 **stage,

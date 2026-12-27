@@ -17,6 +17,14 @@ The project name opens the project menu. Choose **Demo project** for *Fogtown Jo
 | Enter / Shift + Enter | Send / insert a line break |
 | Esc | Close the current panel |
 
+## Local assistant
+
+Choose **Local assistant** below the prompt. English and Chinese project queries work offline. In the demo, ask “How do I get to the Newsstand?”, then “What does it say?” or “Does it repeat rewards?”. Choose **Show on map** to locate the event or **Edit dialogue** to review the old and new text. Use `M001 E001` to specify an exact target. Duplicate names open a list of candidates.
+
+**Create NPC** opens a map picker with a sprite slot and messages for the first and return visits. Review the draft before applying it. Keep control codes and the original line count for XP and VX Ace messages. Static paths use the initial game state.
+
+For multi-step model tasks, the assistant can show a checklist and request extra tools. A request such as “Check only, do not edit” blocks writes for that turn. Repeated calls with unchanged results trigger a correction and then a stop if the loop continues.
+
 ## Connecting a model
 
 Open **Models**, choose a provider and enter the model ID. Local servers use a full endpoint URL. For tool use, choose a model with function calling and leave **Chat only** off. The response language is independent of the interface language.
@@ -101,6 +109,7 @@ Replace `--demo` with a project folder or project file for local checks. The MCP
 
 ```powershell
 $py = ".\.venv\Scripts\python.exe"
+& $py -X utf8 rma/server.py --demo --ask "How do I get to the Newsstand?" --language en
 & $py rma/server.py --demo --audit
 & $py rma/server.py --demo --events 1
 & $py rma/server.py --demo --transfers

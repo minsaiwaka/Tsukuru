@@ -42,20 +42,11 @@ from . import __version__
 from .catalog import resource
 from .store import ROOT
 from .transfer_panel import TransferPanel
+from .understand import DEMO
 from .widgets import Canvas, box, btn, choose, describe, label, line, row, viewer
 
 EN = resource("resources/desktop.en.json")
 PATHS = resource("resources/icons.json")
-DEMO = {
-    "雾镇手记": "Fogtown Journal",
-    "钟楼街": "Clocktower Street",
-    "诊所大厅": "Clinic Lobby",
-    "报刊亭": "Newsstand",
-    "旧路标": "Old Signpost",
-    "学徒": "Apprentice",
-    "雾林守卫": "Mistwood Guard",
-    "基础攻击": "Basic attack",
-}
 
 
 def vector(key, size=17, color="#565656"):
@@ -318,6 +309,7 @@ class Shell:
         )
         head.setFixedHeight(60)
         self.chat = viewer()
+        self.chat.anchorClicked.connect(self.follow_link)
         self.chat.setObjectName("stream")
         self.chat.hide()
         self.project = btn("", self.project_menu, "project")
@@ -338,7 +330,7 @@ class Shell:
         self.prompt.setMaximumHeight(170)
         self.prompt.submitted.connect(self.submit_prompt)
         self.prompt.textChanged.connect(self.resize_prompt)
-        self.use_model = button("chip", "接入模型", lambda: self.goto(8))
+        self.use_model = button("chip", "", self.mode_menu)
         self.use_model.setMaximumWidth(170)
         self.allow = QAction(self)
         self.allow.setCheckable(True)
@@ -381,7 +373,7 @@ class Shell:
         self.quick = row(
             None,
             button("audit", "检查工程", lambda: self.open_check("audit"), "quick"),
-            button("plus", "创建事件", self.create_prompt, "quick"),
+            button("plus", "创建角色", self.create_prompt, "quick"),
             button("route", "检查路线", self.show_route, "quick"),
             button("box", "查找对白", self.find_text, "quick"),
             None,
@@ -473,6 +465,7 @@ class Shell:
     def click_event(self, item):
         if not self.busy:
             self.events.setCurrentIndex(self.eventlist.row(item))
+            self.remember_event()
             self.show_route()
 
     def open_rules(self):
@@ -530,6 +523,7 @@ class Shell:
         self.op.currentIndexChanged.connect(self.highlight)
         self.op.activated.connect(self.clear_report)
         self.events.activated.connect(self.clear_report)
+        self.events.activated.connect(self.remember_event)
         self.report = viewer()
         self.transfers = TransferPanel(self)
         self.report.setObjectName("report")
@@ -718,6 +712,7 @@ class Shell:
         self.menu(
             self.studio,
             [
+                (self.L("创建角色", "Create NPC"), self.create_prompt),
                 (self.L("战斗与经济", "Battle & economy"), lambda: self.goto(3)),
                 (self.L("制作计划", "Project plan"), lambda: self.goto(2)),
                 (self.L("草稿与备份", "Drafts & backups"), lambda: self.goto(5)),
@@ -769,10 +764,9 @@ class Shell:
         self.action("clear")
 
     def create_prompt(self):
-        self.insert(
-            self.L("在地图", "On map ")
-            + f" #{self.e.project.focus:03d}"
-            + self.L(" 创建事件，", " create an event that ")
+        tile = self.canvas.tile
+        self.open_editor(
+            self.e.project.focus, fields=dict(x=tile[0], y=tile[1]) if tile else {}
         )
 
     def resize_prompt(self):
@@ -795,6 +789,8 @@ class Shell:
             return
         if self.ws.agent:
             self.control("steer")
+        elif self.local_mode:
+            self.local_question(self.prompt.toPlainText().strip())
         else:
             self.send()
 
@@ -942,9 +938,7 @@ class Shell:
         self.english = self.locale.currentData() == "en"
         self.e.store.save("desktop-locale", self.locale.currentData())
         self.retranslate()
-        self.use_model.setText(
-            self.config.get("model") or self.L("接入模型", "Connect model")
-        )
+        self.set_local(self.local_mode)
         self.data = dict(self.data, rev=None)
         self.refresh(dict(self.data, rev=self.ws.rev))
         if self.overlay_index != 1:

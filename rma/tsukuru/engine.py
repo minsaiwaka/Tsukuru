@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from .catalog import LIVE, data_for, registry, tool, validate
 from .journal import Book
+from .ask import ask
 from .project import Project
 from .providers import ENDPOINTS, normalize
 from .store import Gate, atomic, base, check, child
@@ -153,6 +154,10 @@ class Engine:
         if op == "open":
             p = self.load(d.get("root", ""), focus=d.get("focus"))
             return p.info() if self.standalone else p.view()
+        if op == "ask":
+            return await asyncio.to_thread(
+                ask, p, aliases=self.book.data["aliases"] if self.book else (), **d
+            )
         if op == "transfers":
             return await asyncio.to_thread(review_transfers, p, full=True)
         if op == "rows":
@@ -227,12 +232,42 @@ class Engine:
             )
         if op == "record":
             return self.record(p, **d)
-        if op in ("commit", "retarget"):
-            if op == "retarget":
+        if op in ("commit", "retarget", "manual"):
+            if op != "commit":
                 candidate = p.fork()
-                args = d["log"][-1]["args"]
-                validate(registry(p)["revise_event"]["parameters"], args)
-                candidate.stage("revise_event", args)
+                entry = d["log"][-1]
+                method, args = entry["name"], entry["args"]
+                check(
+                    method in ("revise_event", "revise_dialogue", "draft_event"),
+                    "不支持此操作。",
+                )
+                validate(registry(p)[method]["parameters"], args)
+                if method == "draft_event":
+                    from .routes import Grid
+                    from .transfers import landing
+
+                    check(
+                        args["type"] == "npc"
+                        and args["name"].strip()
+                        and args["text"].strip(),
+                        "请填写角色名和对白。",
+                    )
+                    grid = Grid(p, args["mapId"], sparse=True)
+                    xy = args["x"], args["y"]
+                    check(
+                        [args["mapId"], *xy] != p.start
+                        and landing(grid, *xy) in ("clear", "unknown_tile"),
+                        "请选择可以放置角色的空格。",
+                    )
+                    if args.get("character"):
+                        check(
+                            args["character"] in p.sheets
+                            and 0 <= args.get("characterIndex", 0) <= 7,
+                            "请选择工程内的行走图。",
+                        )
+                candidate.stage(method, args)
+                if op == "manual" and p.legacy:
+                    candidate.outputs()
             else:
                 candidate = self.turn.p
             result = self.record(candidate, **d)
