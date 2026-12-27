@@ -36,6 +36,8 @@ PARAMS = {
     "物攻": 2,
     "atk": 2,
     "防御力": 3,
+    "防御": 3,
+    "攻击": 2,
     "物防": 3,
     "def": 3,
     "魔攻": 4,
@@ -58,11 +60,11 @@ VALUE = re.compile(
     re.I,
 )
 CHANGE = re.compile(
-    r"改|变为|变成|定为|调成|调到|调至|增至|升到|加到|降到|降至|减至|加上?|减去?|[+-]\s*\d|调整|调高|降低|调低|提高|增加|减少|提升|设置|设为|设成|设到|设定|换成|=|\b(?:set|change|raise|reduce|increase|decrease|update)\b",
+    r"改|变为|变成|定为|调成|调到|调至|增至|升到|加到|降到|降至|减至|加上?|减去?|[+-]\s*\d|调整|调高|降低|调低|提高|增加|减少|提升|设置|设为|设成|设到|设定|换成|=|\b(?:add|subtract|set|change|raise|reduce|increase|decrease|update)\b",
     re.I,
 )
 QUESTION = re.compile(
-    r"如何|怎么改|能否修改|是否|怎么办|建议|只给方案|只讲|不执行|假设|假如|如果|会怎样|会怎么样|会不会|\bwhat if\b|\bhow would\b|\bhow (?:to|can|do)|\bexplain\b",
+    r"如何|怎样|怎么改|能否修改|是否|怎么办|建议|只给方案|只讲|不执行|假设|假如|如果|会怎样|会怎么样|会不会|\bwhat if\b|\bhow would\b|\bhow (?:to|can|do)|\bexplain\b",
     re.I,
 )
 
@@ -115,7 +117,13 @@ def stat_value(part, current, direction):
 def enemy_contract(p, q):
     enemies = [int(a or b) for a, b in ENEMY.findall(q) if len(a or b) <= 8]
     stats = list(STAT.finditer(q))
-    if not enemies or not stats or not CHANGE.search(q) or QUESTION.search(q):
+    if (
+        not enemies
+        or not stats
+        or not CHANGE.search(q)
+        or QUESTION.search(q)
+        or re.search("怎么(?:把|将)", q)
+    ):
         return
     if not CHANGE.search(q[stats[0].start() :]) and re.search(
         r"是多少|多少|当前|查询|查看|现在|查一下|核对|what|check", q
@@ -151,6 +159,11 @@ def enemy_contract(p, q):
         )
         if direction and re.match(r"^\s*\d+\s*点", part):
             part = ("+" if direction == 1 else "-") + part
+        delta = re.search(
+            r"\b(add|subtract)\s+(\d{1,8})\s+points?\s+(to|from)\b", prefix
+        )
+        if delta and (delta[1], delta[3]) in (("add", "to"), ("subtract", "from")):
+            part = ("+" if delta[1] == "add" else "-") + delta[2] + " " + part
         value = stat_value(part, before[index], direction)
         require(
             int(index == 0) <= value <= 99999999, "属性值超出范围，生命值必须大于零。"
@@ -175,6 +188,17 @@ def transfer_contract(p, q, ref):
         raise Unresolved("请指定传送的目标地图和落点。")
     if len(POINT.findall(tail)) > 1:
         revised = CORRECTION.split(tail)[-1]
+        if revised == tail:
+            # A self-interruption can replace the destination. Do not guess
+            # between ordinary coordinate lists or a second named event.
+            pause = re.split(
+                r"(?:等一下|等等|且慢|\bwait\b)[\s,。!]*", tail, flags=re.I
+            )
+            if len(pause) == 2 and re.match(
+                r"(?:我要|还是用|改用|换成|i mean\b|use\b)\s*(?:地图|map|m\d|\()",
+                pause[1],
+            ):
+                revised = pause[1]
         if revised != tail and len(POINT.findall(revised)) == 1:
             if not numbers(MAP, revised):
                 original = numbers(MAP, tail[: -len(revised)])

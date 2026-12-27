@@ -7,6 +7,7 @@ from .orchestration import READ_ONLY, intents
 from .project import active, at
 from .semantics import (
     EDIT,
+    POINT,
     CORRECTION,
     ENEMY,
     REPLACEMENT,
@@ -201,6 +202,8 @@ def _resolve(p, text, aliases=(), history=(), selected=None):
     source, destination = source_and_destination(unquoted)
     if destination is not None:
         subject = source
+        if "transfer" not in groups and POINT.search(destination) and "目标" in source:
+            groups.append("transfer")
     maps = numbers(MAP, source)
     ids = numbers(EVENT, source)
     pairs = []
@@ -292,6 +295,12 @@ def _resolve(p, text, aliases=(), history=(), selected=None):
     elif not ids and not maps and not create:
         follow = (
             result.get("ordinal")
+            or (
+                "route" in groups
+                and bool(re.match(r"^(?:那|再|接着|然后|and |then )", unquoted))
+                and not EDIT.search(unquoted)
+                and not QUOTES.search(text)
+            )
             or bool(FOLLOW.search(unquoted))
             or (
                 destination is not None
@@ -354,7 +363,7 @@ ORDINAL = re.compile(
     re.I,
 )
 SEPARATOR = re.compile(
-    r"[，,；;。！？!?\n]+|然后|接着|随后|再(?=查|看|把|检查|验证|确认|将|改)|以及|和|与|、|\b(?:and then|then|and)\b",
+    r"[，,；;。！？!?\n]+|然后|接着|随后|并且|并(?=把|将)|再(?=查|看|把|检查|验证|确认|将|改)|以及|和|与|、|\b(?:and then|then|and)\b",
     re.I,
 )
 PRESERVE = re.compile(
@@ -439,7 +448,23 @@ def qualifiers(text):
         start = stop.end() if stop else end
         if not part:
             continue
-        limitation = LIMITED.fullmatch(part)
+        scope = re.sub(r"^(?:请|务必|也)?(?:把|将)\s*", "", part)
+        limitation = LIMITED.fullmatch(scope)
+        # A list of stat names can qualify the same preservation clause.
+        # Carry the slot IDs to planning, so an explicit conflict fails closed.
+        if not limitation and ENEMY.search(masked):
+            from .contracts import STAT, PARAMS
+
+            items = re.split(r"\s*(?:和|及|与|、|以及)\s*", scope)
+            if (
+                len(items) > 1
+                and LIMITED.fullmatch(items[-1])
+                and re.search("不|别|保持|保留|不变|无需", items[-1])
+                and all(STAT.fullmatch(fold(s)) for s in items[:-1])
+            ):
+                protected.update("stat:" + str(PARAMS[fold(s)]) for s in items[:-1])
+                protected.add("other")
+                continue
         if GLOBAL_GUARD.fullmatch(part):
             guard = True
         elif limitation and re.search("不|别|无需|保持|保留|原样|照旧|维持", part):
@@ -479,7 +504,7 @@ def _understand(p, text, aliases=(), history=(), selected=None):
     if len(literals) == 2 and base.get("subject") and not base["readOnly"]:
         middle = text[literals[0].end() : literals[1].start()]
         if CORRECTION.search(middle) and re.fullmatch(
-            r"(?:应该|还是|请|再|最后|实际|直接|把它|改成|改为|用|是|[\s，。,;；!！:：])*",
+            r"(?:等等|等一下|我|应该|还是|请|再|最后|实际|直接|把它|改成|改为|用|是|[\s，。,;；!！:：])*",
             CORRECTION.sub("", middle),
         ):
             base["positiveText"] = (
@@ -489,6 +514,17 @@ def _understand(p, text, aliases=(), history=(), selected=None):
     if base["createNpc"] or "forge" in base["intents"] or len(text) > 6000:
         return base
     parts = list(clauses(text))
+    # When several literal edits are followed by delivery instructions,
+    # keep the edits intact. Never remove an unknown instruction or a guard.
+    if len(literals) > 1:
+        while len(parts) > 1 and not QUOTES.search(parts[-1]):
+            tail = fold(parts[-1])
+            if not re.fullmatch(
+                r"(?:请|把|将|存|另存|并|为|生成|包含|这|两|个|项|条|处|修改|改动|一起|一并|合并|完成|的|一份|草稿|即可|就好| )+",
+                tail,
+            ) or not re.search("草稿|合并完成", tail):
+                break
+            parts.pop()
     if not 2 <= len(parts) <= 12:
         return base
     # A protection on another object must never become a new edit target.
@@ -576,6 +612,11 @@ def _understand(p, text, aliases=(), history=(), selected=None):
     for part in parts:
         words = fold(QUOTES.sub(" ", part))
         if records and re.fullmatch(
+            r"(?:然后|并|请|再|简短|简要|最后|直接|简单|只|一句话|\s)*(?:回复|报告|告知|答复)(?:我|哦|吧|即可|就好)*",
+            words,
+        ):
+            continue
+        if records and re.fullmatch(
             r"(?:仅|先|只|请|做成|保存为|生成|创建|做|加入|保留为|产出|提交)*(?:一份)?草稿"
             r"|(?:简单|简短|简要|直接|最后|请|用一句话)*(?:答复|报告|回复|回答|说明|汇报)(?:步数|新旧|改后|原有|交互站位|目的地|落点|坐标|修改结果|结果|和|及|与|、)*"
             r"|(?:交互站位|改后落点|新落点|最短步数|步数|改后坐标)"
@@ -604,6 +645,12 @@ def _understand(p, text, aliases=(), history=(), selected=None):
             else [*history, dict(role="assistant", subject=prev)]
         )
         sub = _resolve(p, part, aliases, context, selected)
+        if not sub.get("matches") and (
+            READ_ONLY.fullmatch(words.strip(" ."))
+            or GLOBAL_GUARD.fullmatch(words)
+            or re.fullmatch(r"(?:保持|保留)(?:工程|项目)原样(?:不要|别)改", words)
+        ):
+            continue
         if sub.get("missingMaps") or sub.get("missingEvent"):
             # A bare E number may inherit the preceding map.
             if not sub["mapIds"] and sub["eventIds"] and prev:

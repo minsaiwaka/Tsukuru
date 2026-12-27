@@ -8,10 +8,10 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>RPG Maker 게임 제작 도우미</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.5/Tsukuru-0.11.5-windows-x64.exe">Windows x64 다운로드</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.11.5">v0.11.5 Preview</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.16.0/Tsukuru-0.16.0-windows-x64.exe">Windows x64 다운로드</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v0.16.0">v0.16.0 Preview</a> &nbsp;·&nbsp;
   <a href="CHANGELOG.ko.md">변경 기록</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.11.5/Tsukuru-0.11.5-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v0.16.0/Tsukuru-0.16.0-windows-x64.exe.sha256">SHA-256</a>
 </p>
 
 ![Fogtown Journal](docs/workspace.png)

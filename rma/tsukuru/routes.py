@@ -260,6 +260,8 @@ def inspect(p, name, a):
         )
     if name in ("inspect_cell", "event_contact"):
         xy = a["x"], a["y"]
+        from .art_direction import quadrants
+
         stack = g.stack(xy)
         i = g.index(xy)
         if name == "event_contact":
@@ -278,7 +280,14 @@ def inspect(p, name, a):
             x=xy[0],
             y=xy[1],
             layers=stack,
+            nonEmptyLayers=[i for i, v in enumerate(stack) if v],
             flags=[at(g.m["flags"], v) for v in stack],
+            starLayers=[
+                z
+                for z, t in enumerate(stack)
+                if t and (at(g.m["flags"], t, 0) or 0) & 16
+            ],
+            shadowQuadrants=quadrants(g.m["data"][i + 4 * g.size]),
             shadow=g.m["data"][i + 4 * g.size],
             region=g.m["data"][i + 5 * g.size],
             counter=g.counter(xy),

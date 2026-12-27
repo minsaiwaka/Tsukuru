@@ -309,8 +309,9 @@ class Shell:
             self.showleft, self.crumb, None, self.drafts, self.meter, self.side_btn
         )
         head.setFixedHeight(60)
-        self.chat = viewer()
-        self.chat.anchorClicked.connect(self.follow_link)
+        from .chat_view import ChatView
+
+        self.chat = ChatView(self)
         self.chat.setObjectName("stream")
         self.chat.hide()
         self.project = btn("", self.project_menu, "project")
@@ -347,11 +348,11 @@ class Shell:
         self.studio = button("media", "制作", self.studio_menu)
         self.tools = box(
             self.attach,
-            self.use_model,
+            self.access,
             self.skills,
             self.studio,
             None,
-            self.access,
+            self.use_model,
             self.send_btn,
             h=True,
             space=5,
@@ -387,10 +388,11 @@ class Shell:
         self.column.layout().setStretch(0, 1)
         self.column.layout().setStretch(3, 1)
         self.column.setMaximumWidth(750)
-        body = row(None, (self.column, 100), None)
+        body = row(self.chat.timeline, None, (self.column, 100), None)
         body.layout().setSpacing(0)
-        body.layout().setStretch(0, 1)
-        body.layout().setStretch(2, 1)
+        body.layout().setStretch(1, 1)
+        body.layout().setStretch(3, 1)
+        body.layout().setContentsMargins(0, 0, 24, 0)
         page = box(head, (body, 1), space=0)
         page.layout().setContentsMargins(21, 0, 21, 52)
         return page
@@ -778,7 +780,7 @@ class Shell:
     def resize_prompt(self):
         self.prompt.setFixedHeight(
             max(
-                74,
+                60,
                 min(
                     170,
                     round(
@@ -805,6 +807,7 @@ class Shell:
         self.hero.setVisible(not history)
         self.quick.setVisible(not history)
         self.chat.setVisible(history)
+        self.chat.timeline.setVisible(history)
         for i in (0, 3):
             self.column.layout().setStretch(i, 0 if history else 1)
         self.recovery.setVisible(active or bool(self.pause))
@@ -869,8 +872,8 @@ class Shell:
             - (0 if self.side.isHidden() else 246)
             - (0 if self.rail.isHidden() else 314)
         )
-        self.studio.setVisible(available >= 585)
-        self.skills.setVisible(available >= 530)
+        self.studio.setVisible(available >= 650)
+        self.skills.setVisible(available >= 570)
         self.use_model.setMaximumWidth(170 if available >= 650 else 140)
         self.project.setMaximumWidth(max(200, available - 175))
         self.shade.setGeometry(self.rect())

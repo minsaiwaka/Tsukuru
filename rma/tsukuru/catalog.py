@@ -28,6 +28,11 @@ event = {"mapId": pos, "eventId": pos}
 arr = {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 24}
 NEW = [
     definition(
+        "sprites",
+        "检查行走图规格。指定 MV/MZ 工程中的 character 文件名（不含扩展名）可检查四向循环、轮廓变化和底边波动，可选 characterIndex。",
+        dict(character=text, characterIndex=dict(type="integer", minimum=0, maximum=7)),
+    ),
+    definition(
         "sprite_report",
         "检查 MV/MZ 单人行走图，包括草稿。传入含 $ 的 character，不加 .png。返回 12 帧落脚位置、重复帧和透明度警告。",
         {"character": text},
@@ -179,6 +184,10 @@ def editing(name):
 
 def registry(p, session=False, live=False):
     defs = resource("resources/tools.json") + NEW + definitions(p.info())
+    if session:
+        from .execution import resolve_schema
+
+        defs.append(resolve_schema())
     return {
         row["name"]: row
         for row in defs + (SESSION if session else [])
@@ -258,6 +267,11 @@ def assets(p, name, a):
         rows = []
         from .sprite_forge import sheet_image, report
 
+        if "character" in a:
+            from .sprite_forge import motion_report
+
+            check(not p.legacy, "动作检查适用于 MV 和 MZ 工程。")
+            return motion_report(p, a)
         for sprite in sorted(
             p.sheets, key=lambda s: ("img/characters/" + s + ".png") not in p.assets
         ):
@@ -533,10 +547,14 @@ def tool(p, name, a):
         ]
         return dict(rows=sorted(rows, key=lambda t: t["value"]), n=len(rows))
     if name == "read_skill":
-        key = a["name"]
-        if not key.startswith("rm-"):
-            key = "rm-" + key
-        return dict(
-            instructions=child(ROOT / "skills", key + "/SKILL.md").read_text("utf8")
-        )
+        key = a["name"].strip().casefold().removeprefix("rm-")
+        available = {
+            path.parent.name.removeprefix("rm-"): path
+            for path in (ROOT / "skills").glob("rm-*/SKILL.md")
+        }
+        if key not in available and key + "s" in available:
+            key += "s"
+        if key not in available:
+            return dict(found=False, available=sorted(available))
+        return dict(found=True, name=key, instructions=available[key].read_text("utf8"))
     raise ValueError("工具不可用 " + name)

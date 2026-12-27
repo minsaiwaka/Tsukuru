@@ -438,6 +438,14 @@ def ask(
         add("references", "查看引用", "References", kind=kind, id=key)
     if ids:
         return finish()
+    from .art_direction import local_review
+
+    if not p.legacy and not {"battle", "quest", "transfer", "forge"}.intersection(
+        kinds
+    ):
+        visual = local_review(p, data, text, en)
+        if visual:
+            return visual
     if "transfer" in kinds or re.search(
         r"检查工程|检查项目|工程检查|有什么问题|全工程检查|audit|check (the )?project",
         q,

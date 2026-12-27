@@ -6,7 +6,6 @@ import os
 import sys
 import tempfile
 import traceback
-from html import escape
 from pathlib import Path
 from uuid import uuid4
 
@@ -35,7 +34,7 @@ from .engine import Engine
 from .plan import blueprint
 from .providers import ENDPOINTS, configure
 from .shell import Shell, mark
-from .conversation import Conversation, checklist
+from .conversation import Conversation
 from .store import ROOT, Store, check, dump
 from .widgets import (
     STYLE,
@@ -570,26 +569,12 @@ class Window(Conversation, Shell, QWidget):
             q = agent.subscribe()
             self.prompt.clear()
             self.show_chat(True)
-            self.chat.append(
-                "<b>"
-                + self.L("你", "You")
-                + "</b>　"
-                + escape(body["text"])
-                + "<br><br><b>Tsukuru</b><br>"
-            )
+            self.chat.start(body["text"])
             try:
                 while True:
                     ev = await q.get()
                     t = ev["type"]
-                    if t == "todos":
-                        self.chat.append("<p>" + checklist(ev["todos"]) + "</p>")
-                    if t == "status":
-                        self.info(ev.get("label", ""))
-                    if t == "step":
-                        self.info(ev["summary"])
-                    if t == "delta":
-                        self.chat.moveCursor(self.chat.textCursor().MoveOperation.End)
-                        self.chat.insertPlainText(ev["text"])
+                    self.chat.consume(ev)
                     if t in ("fail", "done", "paused"):
                         break
                 await agent.runner

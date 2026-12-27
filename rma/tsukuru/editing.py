@@ -363,6 +363,10 @@ def edit(p, name, a):
             )
 
         return door(a["a"], a["b"]) + " / " + door(a["b"], a["a"])
+    if name == "draft_quest" and (a.get("milestones") or a.get("outcomes")):
+        from .questflow import compile_quest
+
+        return compile_quest(p, a)
     if name in ("draft_quest", "draft_battle_quest"):
         return quest(p, a, name == "draft_battle_quest")
     if name == "draft_scene":

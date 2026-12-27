@@ -1,0 +1,363 @@
+"""Compile and check a draft_quest transaction against the staged project.
+
+The compiler owns the progress variable and builds only ordinary MV/MZ commands.
+The verifier follows active pages and route search, never the compiler's list
+of generated commands. The contract survives a checkpoint and draft replay.
+"""
+
+from copy import deepcopy
+import re
+from .semantics import words, reference_ids
+from .editing import cmd, page, place, say
+from .events import execute, state_for
+from .project import active
+from .review import references
+from .routes import Grid, route, locate
+from .store import check
+from .tools import definition
+
+
+def extend_schema(original):
+    spec = deepcopy(original)
+    props = spec["parameters"]["properties"]
+    text = props["offer"]
+    if "milestones" in props:
+        return spec
+    node = deepcopy(props["target"])
+    node["properties"]["text"] = text
+    node["required"].append("text")
+    branch = definition(
+        "",
+        "",
+        dict(
+            label=dict(type="string", minLength=1, maxLength=64),
+            reply=text,
+            complete=text,
+            gold=props["gold"],
+        ),
+        ["label", "reply", "complete", "gold"],
+    )["parameters"]
+    props.update(
+        milestones=dict(type="array", items=node, minItems=1, maxItems=6),
+        outcomes=dict(type="array", items=branch, minItems=2, maxItems=6),
+    )
+    spec["description"] = (
+        spec["description"].replace("两个 NPC", "多角色")
+        + " 可用 milestones 按顺序指定中间角色和对白。多结局用 outcomes 定义末站选项、回应、交付对白和一次性金币，取代顶层 complete/gold。先登记各角色 event 目标。"
+    )
+    # Ordinary two-actor requests keep their existing arguments.
+    spec["parameters"]["required"] = [
+        k for k in spec["parameters"]["required"] if k not in ("complete", "gold")
+    ]
+    return spec
+
+
+def nodes(a):
+    return [a["giver"], *a.get("milestones", []), a["target"]]
+
+
+def endings(a):
+    if a.get("outcomes"):
+        return a["outcomes"]
+    check("complete" in a and "gold" in a, "请提供支线交付对白和金币。")
+    return [dict(complete=a["complete"], gold=a["gold"])]
+
+
+def bind(p, a):
+    ids = []
+    for n in nodes(a):
+        found = [
+            e["id"]
+            for e in p.map(n["mapId"])["events"]
+            if e and all(e[k] == n[k] for k in ("x", "y", "name"))
+        ]
+        check(len(found) == 1, "支线角色缺失或不唯一。")
+        ids.append((n["mapId"], found[0]))
+    return ids
+
+
+def compile_quest(p, a):
+    var = a["variableId"]
+    check(0 < var < len(p.system.get("variables", [])), "支线进度变量不存在。")
+    check(
+        not references(p, dict(kind="variable", id=var))["count"],
+        "支线进度变量已被占用，请改用未引用的变量。",
+    )
+    actors = nodes(a)
+    branches = endings(a)
+    if len(branches) > 1:
+        check(
+            len({b["label"].strip().casefold() for b in branches}) == len(branches),
+            "结局选项名称重复。",
+        )
+        check(
+            not {"gold", "complete"}.intersection(a),
+            "多结局只在 outcomes 中指定交付条件。",
+        )
+
+    def advance(n, depth=0):
+        return cmd(122, var, var, 0, 0, n, d=depth)
+
+    def gate(n):
+        return dict(variableValid=True, variableId=var, variableValue=n)
+
+    reward_start = len(actors)
+    paid = reward_start + len(branches)
+    g = actors[0]
+    pages = [
+        page(g, [*say(p, a["offer"]), advance(1)]),
+        page(g, say(p, a["reminder"]), gate(1)),
+    ]
+    for i, b in enumerate(branches):
+        pages.append(
+            page(
+                g,
+                [*say(p, b["complete"]), cmd(125, 0, 0, b["gold"]), advance(paid)],
+                gate(reward_start + i),
+            )
+        )
+    pages.append(page(g, say(p, a["after"]), gate(paid)))
+    result = [place(p, g, pages)]
+    for i, n in enumerate(actors[1:], 1):
+        last = i == len(actors) - 1
+        lines = say(p, a["contact"] if last else n["text"])
+        if last and len(branches) > 1:
+            lines.append(cmd(102, [b["label"] for b in branches], -1, 0, 2, 0))
+            for j, b in enumerate(branches):
+                lines.extend(
+                    [
+                        cmd(402, j, b["label"]),
+                        *say(p, b["reply"], 1),
+                        advance(reward_start + j, 1),
+                        cmd(0, d=1),
+                    ]
+                )
+            lines.append(cmd(404))
+        else:
+            lines.append(advance(i + 1))
+        result.append(
+            place(
+                p,
+                n,
+                [
+                    page(n, say(p, a.get("before", "…"))),
+                    page(n, lines, gate(i)),
+                    page({}, [], gate(i + 1)) | dict(through=True),
+                ],
+            )
+        )
+    return " / ".join(result)
+
+
+def verify_quest(p, a):
+    """Bounded state-space check. Deny incomplete routes and unknown effects."""
+    refs = bind(p, a)
+    branches = endings(a)
+    start = state_for(p, {})
+    var = str(a["variableId"])
+    walked = []
+
+    def interact(index, state, position=None):
+        mid, eid = refs[index]
+        e = p.event(mid, eid)
+        tag = f"M{mid} E{eid}"
+        page_id = active(e, state, mid)
+        check(page_id, tag + " 没有生效页。")
+        check(e["pages"][page_id - 1].get("trigger") == 0, tag + " 需使用确定键触发。")
+        if position is not None:
+            grid = Grid(p, mid, state)
+            targets = grid.approaches(e, e["pages"][page_id - 1])
+            path = route(p, position, mid, targets, state)
+            check(path["complete"], tag + " 不可达。" + path.get("stop", ""))
+            position = locate(path["at"])
+            walked.append(dict(mapId=mid, eventId=eid, distance=path["distance"]))
+        rows = execute(p, mid, eid, state, limit=8)
+        check(
+            rows
+            and all(
+                not (
+                    r.get("stop")
+                    or r.get("terminal")
+                    or r.get("landing")
+                    or r.get("erased")
+                )
+                for r in rows
+            ),
+            tag + " 分支无法完整推演。",
+        )
+        return position, rows
+
+    def silent(index, state):
+        _, rows = interact(index, state)
+        check(
+            len(rows) == 1 and rows[0]["state"] == state and not rows[0]["rewards"],
+            "支线存在越序推进、重复发奖或额外状态变化。",
+        )
+        return rows[0]
+
+    def changed(row, state, value, lines, amount=0):
+        expected = deepcopy(state)
+        expected["variables"][var] = value
+        expected["gold"] += amount
+        check(
+            row["state"] == expected and row["lines"] == lines,
+            "支线进度、对白或奖励不符合要求。",
+        )
+        check(len(row["rewards"]) == int(amount > 0), "支线奖励次数不符。")
+        return row["state"]
+
+    actors = nodes(a)
+    state = start
+    pos = p.start
+    for i in range(len(refs) - 1):
+        for future in range(i + 1, len(refs)):
+            waiting = silent(future, state)
+            check(
+                waiting["lines"] == a.get("before", "…").split("\n"),
+                "提前接触对白不符。",
+            )
+        pos, rows = interact(i, state, pos)
+        check(len(rows) == 1, "中间步骤存在未声明的分支。")
+        text = a["offer"] if i == 0 else actors[i]["text"]
+        state = changed(rows[0], state, i + 1, text.split("\n"))
+        for previous in range(i + 1):
+            silent(previous, state)
+        _, again = interact(0, state)
+        check(again[0]["lines"] == a["reminder"].split("\n"), "催办对白不符。")
+    pos, results = interact(-1, state, pos)
+    check(len(results) == len(branches), "支线分支数量不符。")
+    if len(branches) > 1:
+        mid, eid = refs[-1]
+        e = p.event(mid, eid)
+        lines = e["pages"][active(e, state, mid) - 1]["list"]
+        options = [c["parameters"] for c in lines if c["code"] == 102]
+        check(
+            len(options) == 1
+            and options[0][0] == [b["label"] for b in branches]
+            and options[0][1] == -1,
+            "支线选项顺序或取消行为不符。",
+        )
+    checked = []
+    for i, (row, b) in enumerate(zip(results, branches)):
+        lines = a["contact"].split("\n")
+        if len(branches) > 1:
+            check(
+                [v["option"] for v in row["path"] if "option" in v] == [i],
+                "分支顺序不符。",
+            )
+            lines += b["reply"].split("\n")
+        ready = changed(row, state, len(refs) + i, lines)
+        for prior in range(1, len(refs)):
+            silent(prior, ready)
+        _, claim = interact(0, ready, pos)
+        check(len(claim) == 1, "领取奖励时存在额外分支。")
+        done = changed(
+            claim[0],
+            ready,
+            len(refs) + len(branches),
+            b["complete"].split("\n"),
+            b["gold"],
+        )
+        for prior in range(len(refs)):
+            silent(prior, done)
+        _, again = interact(0, done)
+        check(again[0]["lines"] == a["after"].split("\n"), "交付后对白不符。")
+        checked.append(dict(choice=i, gold=b["gold"], revisit=True))
+    return dict(scope="static", complete=True, branches=checked, route=walked)
+
+
+def delivery(a, en=False):
+    actors = nodes(a)
+    locations = " → ".join(
+        f"M{n['mapId']} {n['name']} ({n['x']}, {n['y']})" for n in [*actors, actors[0]]
+    )
+    rewards = " · ".join(
+        f"{branch.get('label', '')} {branch['gold']}".strip() for branch in endings(a)
+    )
+    pending = [n["name"] for n in actors if not n.get("character")]
+    if en:
+        lines = [
+            "Quest draft ready · not saved to disk",
+            locations,
+            f"Variable {a['variableId']} · Gold by ending: {rewards}",
+            "Static checks passed for travel, sequence, rewards and revisits.",
+        ]
+        if pending:
+            lines.append("No character graphic: " + ", ".join(pending))
+    else:
+        lines = [
+            "支线草稿已生成，尚未写入工程。",
+            locations,
+            f"进度变量 {a['variableId']} · 各结局金币  {rewards}",
+            "已静态核对往返路线、越序触发、分支奖励和重复领取。",
+        ]
+        if pending:
+            lines.append("未指定行走图的角色  " + "、".join(pending))
+    return "\n".join(lines)
+
+
+def brief(text):
+    """Derive objective slots before tool selection. Only explicit values bind."""
+    q = words(text)
+    if not re.search(
+        r"(?:做|生成|建立|制作|创建|添加|新建|设计|编写|搭建|草稿|create|make|build|draft)",
+        q,
+    ):
+        return
+    coords = [
+        dict(mapId=int(m), x=int(x), y=int(y))
+        for m, x, y in re.findall(
+            r"(?:地图|map|(?<![a-z])m)\s*#?\s*(\d{1,4})\s*(?:的|坐标|at)?\s*\(\s*(-?\d{1,6})\s*,\s*(-?\d{1,6})\s*\)",
+            q,
+        )
+    ]
+    if len(coords) < 2 or re.search(r"战斗|敌群|battle", q):
+        return
+    variables = [n for kind, n in reference_ids(q) if kind == "variable"]
+    limits = dict(places=coords)
+    if len(variables) == 1:
+        limits["variableId"] = variables[0]
+    prizes = re.findall(
+        r"(?<![\d.\-])(\d{1,8}(?:\s*[,、/]\s*\d{1,8})*)\s*(?:枚?金币|gold\b)", q
+    )
+    if prizes:
+        limits["gold"] = [
+            int(v) for values in prizes for v in re.findall(r"\d+", values)
+        ]
+    limits["keepLinks"] = bool(
+        re.search(r"(?:保留|沿用|不动|不改).{0,8}(?:传送|连接)|keep.{0,15}transfers", q)
+    )
+    return limits
+
+
+def check_scope(p, a, checks, limits=None):
+    if limits:
+        if limits.get("variableId"):
+            check(
+                a["variableId"] == limits["variableId"],
+                "支线进度变量与指定编号不一致。",
+            )
+        places = [{k: n[k] for k in ("mapId", "x", "y")} for n in nodes(a)]
+        check(places == limits["places"], "支线角色顺序、地图或坐标与指令不符。")
+        gold = limits.get("gold", [])
+        amounts = [v["gold"] for v in endings(a)]
+        if gold:
+            check(
+                gold == amounts or len(gold) == 1 and set(gold) == set(amounts),
+                "请按指定结局顺序核对奖励。",
+            )
+    endings(a)
+    from .review import goal_met
+
+    for actor in nodes(a):
+        goal = dict(kind="event", **{k: actor[k] for k in ("mapId", "x", "y", "name")})
+        check(
+            any(all(c.get(k) == v for k, v in goal.items()) for c in checks),
+            "请先登记每位支线角色的地图、坐标和名称。",
+        )
+        check(not goal_met(p, goal), "该角色已存在。")
+    if not (a.get("milestones") or a.get("outcomes")):
+        check(
+            not references(p, dict(kind="variable", id=a["variableId"]))["count"],
+            "进度变量已被使用。",
+        )

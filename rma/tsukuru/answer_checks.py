@@ -49,11 +49,32 @@ def ground(receipt, result):
         receipt["fact"] = dict(
             distance=routes[0]["distance"] if routes else None,
             singleMap=bool(routes and len(routes[0].get("legs", [])) == 1),
+            moves=[
+                r["legs"][0].get("moves", [])
+                for r in routes
+                if len(r.get("legs", [])) == 1
+                and r["distance"] == routes[0]["distance"]
+                and r["distance"] <= 60
+            ],
             positions=[
                 r["at"]
                 for r in routes
                 if r.get("at") and r["distance"] == routes[0]["distance"]
             ],
+        )
+    elif receipt["tool"] == "inspect_cell" and "shadowQuadrants" in result:
+        receipt["fact"] = dict(
+            shadow=result["shadow"],
+            quarters=result["shadowQuadrants"],
+            stars=result["starLayers"],
+            filled=result.get("nonEmptyLayers", []),
+        )
+    elif receipt["tool"] == "sprites" and result.get("motion"):
+        receipt["fact"] = dict(
+            drift=[
+                {d["direction"]: d["drift"] for d in a["directions"]}
+                for a in result["motion"]
+            ]
         )
     elif receipt["tool"] == "inspect_map" and isinstance(result.get("landing"), dict):
         receipt["fact"] = dict(
@@ -391,19 +412,158 @@ def validate_answer(p, job, answer, goals):
             key = STAT_KEYS[PARAMS[attr[1].lower()]]
             if key in values and not re.search(rf"(?<!\d){values[key]}(?!\d)", text):
                 errors.append(f"请核对并报告当前 {key} 数值 {values[key]}。")
+    cells = [v for v in evidence if "quarters" in v]
+    if len(cells) == 1 and re.search("阴影|shadow", query) and not goals:
+        cell = cells[0]
+        # A bitmask identifies cell coverage only. The source object and
+        # final composite require inspecting the texture or rendered scene.
+        if re.search(
+            r"(?:阴影|投影|遮罩)[^。；\n]{0,16}(?:就是|来自|是由|是一|源于|确定是)[^。；\n]{0,16}(?:檐|墙|树|建筑|物体|灯光|贴图)",
+            "\n".join(
+                part
+                for part in re.split(r"[。；\n]", answer)
+                if not re.search(
+                    "如果|可能|假设|也许|疑似|不确定|无法|不能|尚需|若", part
+                )
+            ),
+        ):
+            errors.append("阴影来源需要画面核实。请区分格子覆盖与物体投影。")
+        for layer in re.findall(
+            r"(?:图块槽|图块层|tile slot)\s*([0-3])\s*(?:\||为|是|:|is)\s*(?:空(?:白|的)?|empty)",
+            text,
+        ):
+            if int(layer) in cell["filled"]:
+                errors.append(f"图块槽 {layer} 有图块。请以实际图块编号判断是否为空。")
+        for value in re.findall(
+            r"(?:阴影值|shadow mask)(?:是|为|等于| is|[ :=])*([0-9]+)", text
+        ):
+            if int(value) != cell["shadow"]:
+                errors.append("阴影值与本格回执不符。")
+        if re.search(
+            r"(?:三角形|斜切|三角区|triang(?:le|ular))", text
+        ) and not re.search(r"不是|并非|not (?:a )?triang", text):
+            errors.append("阴影笔以矩形四分格覆盖，请核对形状。")
     errors.extend(value_checks(p, text, evidence, goals, base))
     for validate in (route_checks, landing_checks):
         errors.extend(validate(p, text, evidence, goals))
     return list(dict.fromkeys(errors))
 
 
-def brief_result(p, job, language):
+def recover_reads(p, job, language):
+    """Produce a bounded factual reply when a model twice misreports reads."""
+    if language not in ("zh-CN", "en") or not job["readOnly"] or job.get("assignment"):
+        return
+    work = job["work"]
+    names = {r["tool"] for r in work}
+    q = job.get("activeText", job["text"])
+    en = language == "en"
+    if "inspect_cell" in names and names <= {"inspect_cell", "review_layers"}:
+        from .art_direction import local_review
+
+        report = local_review(p, job["understanding"], q, en)
+        if report and report.get("actions"):
+            return report["content"]
+        return
+    if not {"route_trials", "references"}.issubset(names) or names - {
+        "route_trials",
+        "references",
+        "inspect_map",
+    }:
+        return
+    if re.search(
+        r"分析|对比|绕行|原因|解释|条件|每一|列出|具体位置|why|explain|compare|list",
+        q,
+        re.I,
+    ):
+        return
+    from .understand import dialogue_blocks
+
+    results = facts(p, job)
+    lines = []
+    for step in work:
+        a = step["args"]
+        kind = step["tool"]
+        record = next((v for v in results if v["args"] == a and v["step"] == kind), {})
+        if kind == "references" and "count" in record:
+            label = (
+                a["kind"]
+                if en
+                else {"switch": "开关", "variable": "变量"}.get(a["kind"], a["kind"])
+            )
+            lines.append(
+                f"{label} {a['id']} · {record['count']} "
+                + ("references" if en else "处引用")
+            )
+        elif kind == "route_trials" and record.get("positions"):
+            pos = record["positions"][0]
+            name = p.event(a["mapId"], a["eventId"])["name"]
+            face = {
+                2: ("下", "down"),
+                4: ("左", "left"),
+                6: ("右", "right"),
+                8: ("上", "up"),
+            }.get(pos.get("d"))
+            location = f"M{pos['mapId']} ({pos['x']}, {pos['y']})"
+            line = (
+                f"{name} · {record['distance']} steps to {location}"
+                if en
+                else f"{name}最短 {record['distance']} 步，交互站位 {location}"
+            )
+            if face:
+                line += f", facing {face[1]}" if en else f"，朝{face[0]}"
+            lines.append(line)
+        elif kind == "inspect_map" and "eventId" in a and not step.get("transfer"):
+            ev = p.event(a["mapId"], a["eventId"])
+            blocks = list(dialogue_blocks(ev))
+            if len(blocks) != 1:
+                return
+            lines.append(ev["name"] + " · 「" + blocks[0]["text"] + "」")
+        else:
+            return
+    return "\n".join(lines)
+
+
+def route_summary(p, job, language):
+    """For a narrow distance follow-up, report the measured path verbatim."""
+    work = job.get("work", [])
+    if not (
+        len(work) == 1
+        and work[0]["tool"] == "route_trials"
+        and job["understanding"].get("followUp")
+        and language == "zh-CN"
+        and not job.get("assignment")
+    ):
+        return
+    query = words(job.get("activeText", job["text"]))
+    if not re.search("几步|几格|步数|多少步", query) or re.search(
+        "别的|绕|替代|另外|别处|几条|如果|要是|解释|为什么|分析|建议|风险|格式|阻挡|报告|对比|分支|回访|修复|传送|台词",
+        query,
+    ):
+        return
+    if set(job["understanding"]["intents"]) - {"route", "event"}:
+        return
+    found = facts(p, job)
+    if not found or not found[0].get("positions") or not found[0].get("moves"):
+        return
+    record = found[0]
+    args = record["args"]
+    event = p.event(args["mapId"], args["eventId"])
+    point = record["positions"][0]
+    dirs = {2: "下", 4: "左", 6: "右", 8: "上"}
+    moves = " → ".join(dirs.get(d, "") for d in record["moves"][0])
+    return (
+        f"{event['name']}最短 {record['distance']} 步，交互站位 M{point['mapId']} ({point['x']}, {point['y']})。"
+        + (f"\n{moves}" if moves else "")
+    )
+
+
+def brief_result(p, job, language, *, repair=False):
     """Render fully checked, short draft reports directly from the current revision."""
     query = job.get("activeText", job["text"])
     work = job.get("work", [])
     if language not in ("zh-CN", "en") or not work or job.get("assignment"):
         return
-    if not re.search(
+    if not repair and not re.search(
         r"简短|简要|一句话|简洁|briefly|short answer|concise", query, re.I
     ):
         return
@@ -436,6 +596,10 @@ def brief_result(p, job, language):
                 if en
                 else f"{name}最短 {distance} 步，交互站位 {pos}。"
             )
+        elif row["tool"] == "revise_dialogue":
+            name = p.event(a["mapId"], a["eventId"])["name"]
+            where = f"M{a['mapId']} E{a['eventId']} · P{a['page']} L{a['line']}"
+            lines.append(f"{name} · {where}  「{a['text']}」")
         elif row["tool"] == "draft_foe" and row.get("changes"):
             labels = {
                 "ATK": "攻击力",

@@ -6,6 +6,13 @@
 
 [← Tsukuru](README.md)
 
+## 0.16.0 · Preview
+
+- Use the conversation timeline to preview questions, jump between turns and expand task steps.
+- Improved multi-step requests and corrections. Fixed cases where advice triggered edits or completed steps were repeated.
+- Dialogue quests support intermediate stops, multiple endings and checks for broken routes, skipped steps and repeated rewards.
+- Added tile, shadow and walk-cycle inspection, with guidance on art and visual effects.
+
 ## 0.11.5 · Preview
 
 - Improved multi-step requests and corrections. Failed batches now roll back together.

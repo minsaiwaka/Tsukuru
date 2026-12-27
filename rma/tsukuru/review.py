@@ -231,6 +231,8 @@ def assess(p, stage, receipts, goals, base_edits):
 
 def receipt(name, args, r, p):
     bad = r.get("error", "")
+    if name == "read_skill" and r.get("found") is False:
+        bad = "未找到该资料。"
     if name in ("review_layers", "review_events", "explore_event") and r.get(
         "count", 0
     ):

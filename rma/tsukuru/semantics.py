@@ -30,7 +30,7 @@ DEST_VERB = re.compile(
     re.I,
 )
 TRANSFER_WRITE = re.compile(
-    r"(?:把|将).{1,40}传送(?:到|至|去)|修改|修好|修正|修复|重设|设置|调整|重定向|更新|变更|改|换成|挪到|移到|移至|设为|指向改|改指向|(?:change|set|move|fix|repair|retarget|update|redirect)\b",
+    r"(?:把|将).{1,40}传送(?:到|至|去)|修改|修好|修正|修复|重设|设置|调整|调到|重定向|更新|变更|改|换成|挪到|移到|移至|设为|指向改|改指向|(?:change|set|move|fix|repair|retarget|update|redirect)\b",
     re.I,
 )
 POINT = re.compile(
@@ -62,7 +62,9 @@ CORRECTION = re.compile(
 def source_and_destination(q):
     """Keep the target map out of source-event matching."""
     if not TRANSFER_WRITE.search(q) or not re.search(
-        r"传送|落点|出口|入口|门|transfer|destination|teleport|landing", q, re.I
+        r"传送|落点|出口|入口|门|目标(?=.{0,8}(?:地图|[mM]\d))|transfer|destination|teleport|landing",
+        q,
+        re.I,
     ):
         return q, None
     markers = list(DEST_VERB.finditer(q))

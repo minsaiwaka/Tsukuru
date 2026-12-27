@@ -331,6 +331,70 @@ def report(sheet):
     )
 
 
+def motion_report(p, a):
+    """Measure only visible pixels. A planted foot needs world-space playback."""
+    name = a["character"]
+    img = sheet_image(p, name)
+    single = name.lstrip("!").startswith("$")
+    cols, rows = (3, 4) if single else (12, 8)
+    w, h = img.width // cols, img.height // rows
+    check(w and h and (w * cols, h * rows) == img.size, "角色帧尺寸不整除。")
+    count = 1 if single else 8
+    indices = [a["characterIndex"]] if "characterIndex" in a else range(count)
+    motion = []
+    for index in indices:
+        check(0 <= index < count, "角色编号超出图集。")
+        x, y = (index % 4) * 3 * w, (index // 4) * 4 * h
+        actor = img.crop((x, y, x + w * 3, y + h * 4))
+        if not actor.getchannel("A").getbbox() and len(indices) > 1:
+            continue
+        frames = split(actor)
+        directions = []
+        for i, direction in enumerate(DIRECTIONS):
+            poses = frames[i * 3 : i * 3 + 3]
+            masks = [
+                im.getchannel("A").point(lambda v: 255 if v >= 128 else 0)
+                for im in poses
+            ]
+            boxes = [mask.getbbox() for mask in masks]
+            flags = []
+            if not all(boxes):
+                flags.append("empty_or_translucent")
+            if any(b and (not b[0] or not b[1] or b[2] == w) for b in boxes):
+                flags.append("edge")
+            ground = [b[3] if b else None for b in boxes]
+            valid = [v for v in ground if v]
+            drift = max(valid) - min(valid) if valid else None
+            if drift:
+                flags.append("baseline_shift")
+            if len({im.convert("RGBa").tobytes() for im in poses}) < 3:
+                flags.append("repeated_pose")
+            delta = []
+            for src, dst in zip(WALK, (*WALK[1:], WALK[0])):
+                union = ImageChops.lighter(masks[src], masks[dst]).histogram()[255]
+                changed = ImageChops.difference(masks[src], masks[dst]).histogram()[255]
+                delta.append(round(100 * changed / union, 1) if union else None)
+            directions.append(
+                dict(
+                    direction=direction,
+                    ground=ground,
+                    cycleGround=[ground[t] for t in WALK],
+                    drift=drift,
+                    outlineChangePct=delta,
+                    flags=flags,
+                )
+            )
+        motion.append(dict(index=index, directions=directions))
+    check(motion, "没有可见角色。")
+    return dict(
+        character=name,
+        frame=[w, h],
+        cycle=list(WALK),
+        motion=motion,
+        scope="alpha_128_pixel_bounds",
+    )
+
+
 def export_pack(sheet, ms=150):
     """Portable input for the upstream build_animation_clips.py."""
     report(sheet)

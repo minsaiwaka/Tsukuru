@@ -12,7 +12,7 @@ import re
 from .store import check, sha
 from .semantics import SPEECH
 
-CORE = "project ask_project inspect_map search_project select_tools recall_project set_goals write_todos verify audit read_skill".split()
+CORE = "project resolve_task ask_project inspect_map search_project select_tools recall_project set_goals write_todos verify audit read_skill".split()
 FORGE = re.compile(
     r"(?<![a-z])(?:agent[-_ ]*)?sprite[-_ ]*forge(?![a-z])|行走图工坊|精灵工坊", re.I
 )
@@ -32,7 +32,7 @@ GROUPS = {
 }
 PATTERNS = {
     "forge": FORGE.pattern,
-    "route": r"多少\s*(?:格|步)|几格|步数|最短路|最短距离|几个格子|多长的路|走几步|怎么走|怎么去|能到|到达|走到|通往|寻路|路径|路线|路程|多远|几步|怎么过去|走不|可达|动线|route|path|reach|walk|get to|steps",
+    "route": r"多少\s*(?:格|步)|几格|步数|最短路|最短距离|几个格子|多长的路|走几步|怎么走|怎么去|能到|到达|走到|通往|寻路|路径|路线|路程|多远|几步|怎么过去|走不|可达|动线|路途|脚程|route|path|reach|walk|get to|distance|steps?\b",
     "dialogue": SPEECH
     + r"|原话|原文|说的话|发言|说话|对白|台词|对话|说什么|说了|说[「“\"]|文本|剧情|dialog|speech|says?|lines?|text",
     "transfer": r"送去|送到|传送|场所移动|转移玩家|落点|回程|出口|入口|去不了|门往|teleport|transfer|landing|exits?|door",
@@ -45,8 +45,8 @@ PATTERNS = {
     "plan": r"计划|企划|阶段|设计文档|制作流程|plan|milestone|roadmap",
 }
 READ_ONLY = re.compile(
-    r"咨询|只想知道|只要方法|只给方案|只讲|只提供|不执行|不操作|仅建议|仅讨论|不做修改|保持(?:工程|项目)不变|不用改|不需要改|不改动|不更改|不动工程|不改工程|不修改|不写入|不生成草稿|保持工程原样|仅询问|只(?:读|查|看|检查|分析|解释|给建议|做检查)|(?:不要|不许|先别|别|暂不|禁止|无需|不做|不能).{0,8}(?:碰|动|改|写|编辑|新增|创建|生成草稿)|仅查看|只浏览|不允许修改|保持原样|保留原样|"
-    r"\bread[- ]only\b|\b(?:do not|don['’]t|never|without|no)\s+(?:\w+\s+){0,2}(?:edit|chang|writ|modif|draft|touch)|\b(?:inspect|check|analyse|analyze) only\b",
+    r"只(?:给我)?(?:说说|解释|想了解)|仅解释|不动手|别真|只打听|只咨询|保留现状|不实际(?:调整|修改)|咨询|只想知道|只要方法|只给方案|只讲|只提供|不执行|不操作|仅建议|仅讨论|不做修改|保持(?:工程|项目)不变|不用改|不需要改|不改动|不更改|不动工程|不改工程|不改图|不修改|不写入|不生成草稿|保持工程原样|仅询问|只(?:读|查|看|检查|分析|解释|给建议|做检查)|(?:不要|不许|先别|别|暂不|禁止|无需|不做|不能).{0,8}(?:碰|动|改|写|编辑|新增|创建|生成草稿)|仅查看|只浏览|不允许修改|保持原样|保留原样|"
+    r"\bonly (?:look|explain|show|read|check)|\bkeep (?:it|the project) as is|\bread[- ]only\b|\b(?:do not|don['’]t|never|without|no)\s+(?:\w+\s+){0,2}(?:edit|chang|writ|modif|draft|touch)|\b(?:inspect|check|analyse|analyze) only\b",
     re.I,
 )
 
@@ -88,6 +88,8 @@ def shortlist(defs, job, reduced=False):
     required = (job["assignment"] or {}).get("requires", [])
     fixed = set(CORE + required + job["selected"]) | {"stage_plan"}
     fixed.update(r["tool"] for r in job.get("work", []))
+    if job.get("understanding", {}).get("quest"):
+        fixed.add("draft_quest")
     if job.get("readOnly"):
         defs = {k: v for k, v in defs.items() if not restricted(k)}
     groups = job.get("understanding", {}).get("intents", [])

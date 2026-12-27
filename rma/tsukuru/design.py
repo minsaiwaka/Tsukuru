@@ -185,6 +185,7 @@ def layer_review(m, args):
     masks = []
     rows = []
     regions = Counter()
+    shadows = Counter()
     bad = Counter()
     for i in range(size):
         x, y = i % w, i // w
@@ -215,6 +216,8 @@ def layer_review(m, args):
                 rows.append(
                     {"code": "shadow_range", "layer": 4, "x": x, "y": y, "tile": shadow}
                 )
+            elif shadow:
+                shadows[shadow] += 1
             if not integer(region, 0, 255):
                 rows.append(
                     {"code": "region_range", "layer": 5, "x": x, "y": y, "tile": region}
@@ -292,6 +295,18 @@ def layer_review(m, args):
             for i, c in enumerate(layers)
         ],
         regions=dict(regions),
+        shading=dict(
+            cells=sum(shadows.values()),
+            masks=dict(shadows),
+            coveragePct=round(
+                25
+                * sum(mask.bit_count() * n for mask, n in shadows.items())
+                / max(size, 1),
+                2,
+            ),
+        )
+        if version in ("MV", "MZ") and len(data) >= 6 * size
+        else None,
         blocked=masks.count(15),
         unknown=masks.count(None),
         reachable=reachable,

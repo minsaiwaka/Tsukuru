@@ -8,11 +8,20 @@ from copy import deepcopy
 from uuid import uuid4
 
 from .memory import rank, recall
-from .store import check, dump, now, sha
+from .store import check, dump, now, sha, child
 
 
 def normalize(k):
     return unicodedata.normalize("NFKC", k).strip().casefold()
+
+
+def sheet_version(p, key):
+    try:
+        file = child(p.root, key)
+        stat = file.stat()
+        return [stat.st_size, stat.st_mtime_ns]
+    except (ValueError, OSError):
+        return None
 
 
 def file_versions(p, paths):
@@ -20,7 +29,12 @@ def file_versions(p, paths):
         return {}
     changes = p.outputs() if p.edits else {}
     return {
-        f: sha(changes[f]) if f in changes else p.files.get(f) for f in sorted(paths)
+        f: sha(changes[f])
+        if f in changes
+        else sheet_version(p, f)
+        if f.startswith(("img/characters/", "Graphics/Characters/"))
+        else p.files.get(f)
+        for f in sorted(paths)
     }
 
 
@@ -51,6 +65,13 @@ def proof(p, evidence, goals=()):
             # Cross-map routes also depend on intermediate maps and landing tiles.
             files.update(p.rel(mid) for mid in p.maps)
             files.update(f for f in p.files if "Tilesets." in f or "System." in f)
+        if r["tool"] in ("sprites", "sprite_report"):
+            if a.get("character") in p.sheets:
+                files.add(
+                    ("Graphics/Characters/" if p.legacy else "img/characters/")
+                    + a["character"]
+                    + ".png"
+                )
         if r["tool"] == "review_events" and a.get("mapId") in p.maps:
             for e in p.design(a["mapId"])["events"]:
                 for page in e["pages"]:

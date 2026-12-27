@@ -1,19 +1,9 @@
 """Chat actions are generated locally and addressed by index, never by message HTML."""
 
-from html import escape
-
 from PySide6.QtCore import QTimer, Qt
 
 from .event_editor import EventEditor
 from .understand import dialogue_blocks, event_ref, valid_ref
-
-
-def checklist(todos):
-    icons = {"pending": "○", "in_progress": "●", "completed": "✓"}
-    return "<br>".join(
-        f'<span style="color:{"#25694e" if item["status"] == "completed" else "#515860"}">{icons[item["status"]]}　{escape(item["content"])}</span>'
-        for item in todos
-    )
 
 
 class Conversation:
@@ -76,58 +66,7 @@ class Conversation:
         )
 
     def show_history(self, history):
-        self.links = []
-        sections = []
-        for i, m in enumerate(history):
-            user = m["role"] == "user"
-            name = self.L("你", "You") if user else "Tsukuru"
-            status = "　".join(
-                filter(
-                    None,
-                    (
-                        self.translated(m.get("state", "")),
-                        self.translated(m.get("delivery", "")),
-                    ),
-                )
-            )
-            content = escape(m.get("content", "")).replace("\n", "<br>")
-            if user:
-                sections.append(
-                    f'<table width="100%" cellspacing="0" cellpadding="11"><tr><td bgcolor="#f3f4f5"><b>{name}</b>　{content}</td></tr></table>'
-                )
-                continue
-            header = f'<p style="margin-top:18px"><b>{name}</b>　<span style="color:#72777f;font-size:12px">{escape(status)}</span></p>'
-            if m.get("todos"):
-                header += "<p>" + checklist(m["todos"]) + "</p>"
-            actions = []
-            for a in m.get("actions", []):
-                k = len(self.links)
-                self.links.append((a, history[i - 1].get("content", "") if i else ""))
-                actions.append(
-                    f'<a href="action:{k}" style="text-decoration:none;color:#215e89;font-weight:600">{escape(a["label"])} ↗</a>'
-                )
-            sep = (
-                "<br>"
-                if any(
-                    a.get("op") in ("choose", "clarify") for a in m.get("actions", [])
-                )
-                else "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"
-            )
-            links = (
-                '<p style="font-size:13px;line-height:165%">'
-                + sep.join(actions)
-                + "</p>"
-                if actions
-                else ""
-            )
-            sections.append(
-                header
-                + f'<p style="line-height:150%">{content}</p>'
-                + links
-                + '<p style="font-size:6px">&nbsp;</p>'
-            )
-        self.chat.setHtml("".join(sections))
-        self.chat.verticalScrollBar().setValue(self.chat.verticalScrollBar().maximum())
+        self.chat.show_messages(history)
 
     def follow_link(self, url):
         if url.scheme() != "action" or not url.path().isdigit() or self.busy:

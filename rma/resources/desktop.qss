@@ -27,7 +27,8 @@ QPushButton#tab:checked {color:white;background:#2d2d2d}
 QPushButton#flat:checked {background:#f6f6f6}
 QPushButton#project {font-size:30px;font-weight:600;padding:0 3px;color:#2c2c2c;background:transparent;text-align:center}
 QPushButton#project:hover {color:#5c5c5c}
-QPushButton#send {background:#292929;padding:0;border-radius:18px}
+QPushButton#send {background:#3066c4;padding:0;border-radius:18px}
+QPushButton#send:hover {background:#2154ac}
 QPushButton:focus {outline:none}
 QWidget#composer {background:white;border:1px solid #dedede;border-radius:21px}
 QWidget#popup {background:white;border:1px solid #e4e4e4;border-radius:19px}
@@ -41,8 +42,20 @@ QComboBox::drop-down {width:19px;border:0}
 QComboBox QAbstractItemView {color:#262626;background:white;outline:none;selection-background-color:#ededed;selection-color:#202020}
 QLineEdit:focus,QComboBox:focus,QPlainTextEdit:focus {border-color:#bdbdbd}
 QPlainTextEdit#prompt {font-size:16px;background:transparent;border:0;padding:0;color:#242424}
-QTextBrowser#stream,QTextBrowser#report,QListWidget#list {border:none;background:transparent;padding:0}
-QTextBrowser#stream {font-size:15px}
+QScrollArea#stream,QTextBrowser#report,QListWidget#list {border:none;background:transparent;padding:0}
+QWidget#questionBubble {background:#e8f3ff;border-radius:18px}
+QTextEdit#messageText,QTextEdit#stepDetail {background:transparent;color:#202328;font:15px "Microsoft YaHei UI","Segoe UI";padding:0;border:0}
+QPlainTextEdit#prompt {font:15px "Microsoft YaHei UI","Segoe UI"}
+QWidget#questionBubble QTextEdit {color:#183757}
+QLabel#chatMeta,QPushButton#activity,QTextEdit#stepDetail {color:#72777c;font:13px "Microsoft YaHei UI","Segoe UI"}
+QWidget#stepPanel {border-left:1px solid #e4e6e8;margin-left:8px}
+QPushButton#activity,QPushButton#copyReply {padding:3px 1px;background:transparent;text-align:left}
+QPushButton#activity:hover {color:#292d31}
+QPushButton#copyReply {padding:4px;border-radius:5px}
+QPushButton#copyReply:hover {background:#edf0f3}
+QPushButton#jumpEnd {background:#ffffff;border-radius:17px;border:1px solid #d8dce2;padding:0}
+QPushButton#jumpEnd:hover {background:#f2f6fa}
+QLabel#chatLinks {font-size:13px}
 QListWidget::item {padding:8px;border-radius:6px}
 QListWidget::item:hover {background:#f1f1f1}
 QListWidget::item:selected {background:#eaeaea;color:#1d1d1d}

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import Enum
 import re
 
-from .contracts import goals_for
+from .contracts import goals_for, contains
 from .orchestration import restricted
 from .semantics import QUOTES
 from .store import check, dump, sha
@@ -26,10 +26,146 @@ LOOKUPS = {
     "explore_event",
     "battle_trials",
     "database",
+    "sprites",
+    "inspect_cell",
+    "review_layers",
+    "review_events",
+    "review_transfers",
+    "audit",
 }
 CONDITIONAL = re.compile(
     r"如果|假如|除非|满足.*才|若.{1,32}则|\b(if|unless|provided that)\b", re.I
 )
+
+
+EVIDENCE = {
+    "route": "route_trials",
+    "dialogue": "inspect_map",
+    "inspect": "inspect_map",
+    "transfer": "inspect_map",
+    "revisit": "explore_event",
+}
+
+
+def prior_target(understanding, rows, instruction):
+    """A correction can refer to the sole matching slot in a mixed task."""
+    from .orchestration import intents
+
+    requested = set(intents(QUOTES.sub(" ", instruction)))
+    names = {EVIDENCE[k] for k in requested if k in EVIDENCE}
+    if "transfer" in requested:
+        names.add("revise_event")
+    if "dialogue" in requested:
+        names.add("revise_dialogue")
+    matches = {
+        (r["args"].get("mapId"), r["args"].get("eventId"))
+        for r in rows
+        if r["tool"] in names
+        and (
+            r["tool"] != "inspect_map"
+            or bool(r.get("transfer")) == ("transfer" in requested)
+        )
+    }
+    if len(matches) == 1:
+        return next(
+            (
+                v
+                for v in understanding.get("matches", [])
+                if (v["mapId"], v["eventId"]) in matches
+            ),
+            None,
+        )
+
+
+def resolve_schema():
+    from .tools import definition
+
+    part = definition(
+        "",
+        "",
+        {
+            "source": dict(type="string", minLength=1, maxLength=600),
+            "intent": dict(type="string", enum=list(EVIDENCE)),
+        },
+        ["source", "intent"],
+    )
+    return definition(
+        "resolve_task",
+        "按问题拆分只读步骤，一问一项。同一对象问多个问题时也逐项列出。source 逐字摘取只含该目标的用户原文。intent 按所需证据选择：route 行走距离或可达性，dialogue 说的话，transfer 场所移动的去向，revisit 再次交互或能否重复获得，inspect 仅用于其他一般属性。自动核对工程并执行。",
+        dict(
+            parts=dict(type="array", items=part["parameters"], minItems=1, maxItems=12)
+        ),
+        ["parts"],
+    )
+
+
+def resolve_parts(p, j, parts, aliases):
+    from .understand import understand
+
+    current = j.get("activeText", j["text"])
+    mask = QUOTES.sub(lambda m: " " * len(m[0]), current)
+    work = list(j.get("work", []))
+    for item in parts:
+        source = item["source"].strip()
+        check(
+            source and source in mask, "步骤必须逐字引用当前指令，不能取自对白或历史。"
+        )
+        intent = item["intent"]
+        parsed = understand(p, source, aliases)
+        ref = parsed.get("subject")
+        check(
+            ref and not parsed.get("followUp") and not parsed.get("partial"),
+            "需要唯一的工程事件。",
+        )
+        args = dict(mapId=ref["mapId"], eventId=ref["eventId"])
+        name = EVIDENCE[intent]
+        if intent == "inspect":
+            event = p.event(ref["mapId"], ref["eventId"])
+            # A landing cannot be established from a summary alone.
+            if any(c["code"] == 201 for pg in event["pages"] for c in pg["list"]):
+                intent = "transfer"
+        row = dict(tool=name, args=args, verify=False)
+        if intent == "transfer":
+            row["transfer"] = True
+        if not any(
+            r["tool"] == name
+            and r["args"] == args
+            and (not row.get("transfer") or r.get("transfer"))
+            for r in work
+        ):
+            work.append(row)
+    check(len(work) <= 12, "请减少本轮步骤。")
+    return work
+
+
+def schedule(calls, j):
+    # A missing goal registration is the only dependency that may move
+    # before a draft. Preserve the relative order of all edits and reads.
+    names = [call["function"]["name"] for call in calls]
+    if (
+        not j["goals"]
+        and names.count("set_goals") == 1
+        and set(names) <= (EDITORS | {"set_goals", "draft_quest", "draft_event"})
+    ):
+        calls.insert(0, calls.pop(names.index("set_goals")))
+    return calls
+
+
+def complete_args(p, j, name, args):
+    """Restore omitted fields only from one open, non-conflicting bound row."""
+    if not args or j.get("assignment") or name not in LOOKUPS | EDITORS:
+        return args
+    if name in EDITORS and (not eligible(j) or not j["goals"]):
+        return args
+    options = [
+        row["args"]
+        for row in j.get("work", [])
+        if row["tool"] == name
+        and len(args) < len(row["args"])
+        and contains(row["args"], args)
+        and check_row(p, row, j["evidence"]) == "missing"
+    ]
+    return deepcopy(options[0]) if len(options) == 1 else args
 
 
 class Phase(str, Enum):
