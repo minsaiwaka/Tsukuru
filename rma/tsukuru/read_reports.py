@@ -12,7 +12,7 @@ METHOD = re.compile(
     r"方法|操作步骤|怎么(?:样)?(?:改|调|设|修)|如何|怎样|how (?:can i|do i|to)\b", re.I
 )
 EXTRA = re.compile(
-    r"假设|假如|如果|原因|为什么|为何|绕路|绕行|几条|备选|替代|分别走|对比|策略|差多少|"
+    r"假设|假如|如果|原因|为什么|为何|(?<!不)绕路|(?<!不)绕行|几条|备选|替代|分别走|对比|策略|差多少|"
     r"说明理由|推测|剧情|评价|润色|翻译|建议|技能|掉落|脚本|插件|全工程检查|奖励|分支|"
     r"表格|格式|json|只给数字|逐条列出|引用位置|引用在哪|哪里用|每一处|why|explain|compare",
     re.I,
@@ -102,11 +102,15 @@ def shadow_report(p, job):
         or job.get("assignment")
         or job.get("failures")
         or not re.search("阴影", query)
-        or not re.search("象限|哪.*角|阴影位|掩码|哪一块", query)
+        or not re.search("象限|哪.*角|阴影位|掩码|哪一块|对角|四角", query)
         or EXTRA.search(query)
         or re.search(
-            "来源|投影|光源|怎么|如何|渲染|实际画面|图层|通行|占比|覆盖|遮挡|区域|整张|全图|分析|叠暗|为什么|颜色|星标|事件",
-            query,
+            "来源|投影|光源|怎么|如何|渲染|实际画面|图层|通行|占比|覆盖|遮挡|区域|整张|全图|分析|为什么|颜色|星标|事件",
+            re.sub(
+                r"(哪(?:些|几)?个?角)(?:被(?:阴影)?覆盖|有覆盖)|覆盖了?(?=的象限|哪(?:些|几)?个?角|哪(?:些|几)?阴影)",
+                r"\1",
+                query,
+            ),
         )
     ):
         return
@@ -168,15 +172,23 @@ def read_report(p, job):
         return
     query = words(job.get("activeText", job["text"]))
     method = bool(METHOD.search(query))
+    if re.search(
+        "事件编号|在哪一|哪一格|位置坐标|原本坐标|触发条件|详细步骤|为什么", query
+    ):
+        return
     if EXTRA.search(query) or (method and not any(row.get("transfer") for row in work)):
         return
     if (
-        re.search(r"修改|编辑|改成|修复|目标改|重设|改为|调整|更换", query)
+        re.search(
+            r"修改|编辑|改成|修复|目标改|重设|改为|调整|更换",
+            words(job.get("understanding", {}).get("positiveText", query)),
+        )
         and not method
     ):
         return
     if "route_trials" in kinds and not re.search(
-        "怎么走|路线|几步|多少[格步]|步数|距离|站位|朝向|面向|面朝|走法|多远", query
+        "怎么走|路线|几步|几格|多少[格步]|步数|距离|站位|朝向|面向|面朝|走法|多远|steps?",
+        query,
     ):
         return
     refs = set(reference_ids(query))
@@ -245,12 +257,53 @@ def read_report(p, job):
             else:
                 blocks = list(dialogue_blocks(event))
                 if len(blocks) != 1 or not re.search(
-                    "对话|台词|说|原文|对白|原话|逐字", query
+                    "对话|台词|说|原文|对白|原话|原句|逐字|抄录|抄出来", query
                 ):
                     return
+                location = ""
+                if re.search("地图名|哪张图|坐标|格子|位置|定位|在哪", query):
+                    title = p.map(a["mapId"]).get("displayName", "")
+                    location = f" · {title} ({event['x']}, {event['y']})"
                 lines.append(
-                    f"{event['name']} · M{a['mapId']} E{a['eventId']} · 「{blocks[0]['text']}」"
+                    f"{event['name']} · M{a['mapId']} E{a['eventId']}{location} · 「{blocks[0]['text']}」"
                 )
         else:
             return
     return "\n".join(dict.fromkeys(lines))
+
+
+def recall_report(job):
+    """Render exact, confirmed user values without inventing project facts."""
+    if (
+        not job.get("sessionFacts")
+        or job.get("steered")
+        or job.get("work")
+        or job.get("assignment")
+    ):
+        return
+    q = job["text"]
+    if not re.search(
+        r"只(?:报|列|要|写)|仅(?:报|列)|叫什么|最终确定|定下的|是什么|分别是", q
+    ) or re.search(
+        r"为什么|改过|来源|哪轮|由来|比较|解释|区别|第几|分析|版本|顺序|表格|英文|查工程|冲突|还有谁|哪些|是否|有没有|原先",
+        q,
+    ):
+        return
+    entries = sorted(job["sessionFacts"], key=lambda v: q.index(v["key"]))
+    # Do not suppress a second unknown question, or infer a value from a key substring.
+    if len(entries) != 1 + len(re.findall(r"及|、|还有|和|与|并且", q)):
+        return
+    # Only override generated values for a direct lookup of all named
+    # decisions. Never treat a partial match or an unrelated ask as complete.
+    if not all(
+        v["value"] in (job["messages"][-1].get("content") or "") for v in entries
+    ):
+        rest = q
+        for v in entries:
+            rest = rest.replace(v["key"], "")
+        if not re.fullmatch(
+            r"(?:我|上次|只|按|最后|确认|决定|确定|约定|过|的|定稿|定下|回忆|最新|最终|与|和|、|以及|分别|是什么|请|报|出|只要|结果|值|设定|不要|带|备选|拍板|看|说|[?？,，。 ])+",
+            rest,
+        ):
+            return
+    return "\n".join(f"{v['key']} · {v['value']}" for v in entries)

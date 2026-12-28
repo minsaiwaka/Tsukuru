@@ -19,11 +19,11 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QVBoxLayout,
     QScrollArea,
     QSizePolicy,
     QTextEdit,
     QToolTip,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -56,19 +56,21 @@ class Timeline(QWidget):
         painter.setPen(Qt.NoPen)
         ys = self.positions()
         gap = max(1, math.ceil(len(ys) * 4 / max(1, self.height() - 24)))
+        bar = self.chat.verticalScrollBar()
+        start = bar.value()
+        end = start + self.chat.viewport().height()
+        if ys and self.hasFocus():
+            painter.setBrush(QColor("#edf4ff"))
+            painter.drawRoundedRect(5, max(0, ys[0] - 9), 22, ys[-1] - ys[0] + 18, 9, 9)
         for i in range(0, len(ys), gap):
             y = ys[i]
             if i in (self.current, self.hover):
                 continue
             question = self.chat.questions[i]
-            visible = (
-                self.chat.verticalScrollBar().value()
-                <= question.y()
-                < self.chat.verticalScrollBar().value() + self.chat.viewport().height()
-            )
-            painter.setBrush(QColor("#8e959c" if visible else "#cbd0d5"))
-            painter.drawRoundedRect(10, y - 1, 8, 2, 1, 1)
-        for i, ink in ((self.current, "#545c64"), (self.hover, "#2c66be")):
+            visible = start <= question.y() < end
+            painter.setBrush(QColor("#848d98" if visible else "#c9ced5"))
+            painter.drawRoundedRect(10, y - 1, 10 if visible else 7, 2, 1, 1)
+        for i, ink in ((self.current, "#365f99"), (self.hover, "#2c66be")):
             if 0 <= i < len(ys):
                 painter.setBrush(QColor(ink))
                 painter.drawRoundedRect(
@@ -135,6 +137,7 @@ class Timeline(QWidget):
             Qt.Key_End: len(self.chat.questions) - 1,
         }
         if event.key() in positions:
+            self.preview(-1)
             self.chat.jump(positions[event.key()])
         else:
             super().keyPressEvent(event)
@@ -253,11 +256,14 @@ class Activity(QWidget):
         self.todos = todos
         self.setVisible(bool(steps or todos))
         count = len(steps)
+        errors = sum(bool(item.get("error")) for item in steps)
         self.caption = (
             self.L(f"已执行 {count} 步", f"{count} steps")
             if steps
             else self.L("任务进度", "Task progress")
         )
+        if errors:
+            self.caption += self.L(f" · {errors} 步异常", f" · {errors} failed")
         self.toggle.setAccessibleName(self.caption)
         self.display()
 
@@ -266,6 +272,11 @@ class Activity(QWidget):
         self.display()
 
     def display(self):
+        self.toggle.setToolTip(
+            self.L("展开步骤", "Show steps")
+            if self.panel.isHidden()
+            else self.L("收起步骤", "Hide steps")
+        )
         self.toggle.setText(
             self.caption + ("   ›" if self.panel.isHidden() else "   ⌄")
         )
@@ -332,14 +343,21 @@ class ChatView(QScrollArea):
                 (i for i, w in enumerate(self.questions) if w.y() <= bar.value() + 28),
                 default=0,
             )
-        self.timeline.current = index
-        self.timeline.update()
+        self.indicate(index)
 
     def jump(self, i):
         if 0 <= i < len(self.questions):
             self.verticalScrollBar().setValue(max(0, self.questions[i].y() - 12))
-            self.timeline.current = i
-            self.timeline.update()
+            self.indicate(i)
+
+    def indicate(self, index):
+        rail = self.timeline
+        rail.current = index
+        if 0 <= index < len(self.questions):
+            rail.setAccessibleDescription(f"{index + 1} / {len(self.questions)}")
+        else:
+            rail.setAccessibleDescription("")
+        rail.update()
 
     def add(self, widget):
         self.stack.insertWidget(self.stack.count() - 1, widget)
@@ -427,6 +445,7 @@ class ChatView(QScrollArea):
 
     def show_messages(self, history):
         L = self.host.L
+        self.timeline.preview(-1)
         self.timeline.setAccessibleName(L("对话时间轴", "Conversation timeline"))
         self.down.setToolTip(L("回到最新消息", "Jump to latest"))
         self.down.setAccessibleName(self.down.toolTip())

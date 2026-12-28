@@ -1,9 +1,10 @@
 """Searchable project memories. All links stay inside the open journal."""
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from html import escape
-import re
+
 from .journal import normalize
 
 TOKEN = re.compile(
@@ -15,6 +16,7 @@ KINDS = {
     "fact": ("生效设定", "Active facts"),
     "rules": ("工程约定", "Rules"),
     "lesson": ("经验与反馈", "Feedback"),
+    "guide": ("设计参考", "Design guides"),
     "task": ("制作记录", "Task history"),
 }
 
@@ -29,7 +31,7 @@ class Entry:
 
 
 class Library:
-    def __init__(self, data, facts, rules, rows):
+    def __init__(self, data, facts, rules, rows, guides=()):
         self.items = {}
         self.docs = {}
         self.by_title = defaultdict(list)
@@ -81,12 +83,17 @@ class Library:
             )
         if rules:
             self.add(Entry(("rules",), "工程约定", rules))
+        self.guides = {}
+        for key, title, body in guides:
+            entry = Entry(("guide", key), title, body)
+            self.add(entry)
+            self.guides[normalize(title)] = entry.key
         for item in self.items.values():
             seen = set()
             for m in TOKEN.finditer(item.body):
                 if not m[1]:
                     continue
-                for dest in self.resolve(m[1]):
+                for dest in self.resolve(m[1], item.key):
                     if dest != item.key and dest not in seen:
                         self.back[dest].append(item.key)
                         seen.add(dest)
@@ -100,7 +107,10 @@ class Library:
         if entry.key[0] in ("note", "fact"):
             self.by_title[normalize(entry.title)].append(entry.key)
 
-    def resolve(self, name):
+    def resolve(self, name, source=None):
+        if source and source[0] == "guide":
+            dest = self.guides.get(normalize(name))
+            return [dest] if dest else []
         return self.by_title.get(normalize(name), [])
 
     def search(self, query, kind=""):
@@ -113,6 +123,8 @@ class Library:
             terms.append(variants)
         result = []
         for key, (title, body) in self.docs.items():
+            if key[0] == "guide" and not terms and not kind:
+                continue
             if kind and key[0] != kind:
                 continue
             score = 0
@@ -126,7 +138,13 @@ class Library:
                 score += weight
             else:
                 result.append(
-                    (-score, key[0] not in ("note", "fact"), -self.items[key].time, key)
+                    (
+                        key[0] == "guide",
+                        -score,
+                        key[0] not in ("note", "fact"),
+                        -self.items[key].time,
+                        key,
+                    )
                 )
         return [r[-1] for r in sorted(result)]
 
@@ -174,7 +192,7 @@ class Library:
                 body.append(link(m[0], "search", m[0]))
                 continue
             name = m[1].strip()
-            keys = self.resolve(name)
+            keys = self.resolve(name, key)
             caption = m[2] or name
             if not name:
                 body.append(escape(m[0]))
@@ -182,6 +200,8 @@ class Library:
                 body.append(link(caption, "open", keys[0]))
             elif keys:
                 body.append(link(caption, "search", name))
+            elif key[0] == "guide":
+                body.append(escape(caption))
             else:
                 body.append(link(caption + " ＋", "new", name))
         body.append(escape(item.body[start:]))

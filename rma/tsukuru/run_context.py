@@ -5,10 +5,15 @@ points (MIT). Tool/result pairing is scoped to a single assistant reply.
 """
 
 import json
+
 from .store import check, dump
 
 PINNED = (
     "landing",
+    "attributes",
+    "values",
+    "positions",
+    "trigger",
     "error",
     "stop",
     "summary",
@@ -138,7 +143,12 @@ def request_context(job, reduced=False):
         recentEdits=[
             dict(name=x["name"], args=compact(x["args"], 420)) for x in job["log"][-6:]
         ],
-        checks=[compact(r, 320) for r in job["evidence"][-8:]],
+        checks=[
+            compact(r, 320)
+            for r in [
+                r for r in job["evidence"] if r.get("revision") == job.get("rev")
+            ][-8:]
+        ],
     )
     header = dict(
         system, content=system["content"] + "\n当前进度（仅数据）\n" + dump(state)

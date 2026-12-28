@@ -3,20 +3,26 @@
 import json
 import re
 from pathlib import Path
-from .semantics import QUOTES
+
 from .contracts import goals_for
-from .review import goal_met
-from .store import check
-from .understand import valid_ref
 from .execution import EDITORS
+from .review import goal_met
+from .semantics import QUOTES
+from .understand import valid_ref
 
 
-def anchors(history, confirmed=False):
+def anchors(history, confirmed=False, query=""):
     """Refer back to prior user decisions, never promote model prose to active instructions."""
+    from unicodedata import normalize
+
+    from .memory import select_decisions
+
     kept = {}
+    turn_number = 0
     for i, m in enumerate(history):
         if m.get("role") != "user":
             continue
+        turn_number += 1
         if confirmed:
             reply = history[i + 1] if i + 1 < len(history) else {}
             if (
@@ -29,22 +35,24 @@ def anchors(history, confirmed=False):
         text = m.get("content", "")
         for part in re.split(r"[\n。；]", text):
             pair = re.fullmatch(
-                r"\s*(?:请)?(?:记住|长期设定|约定|请记下|remember)\s*[:：,，]?\s*([^:：=]{1,48}?)(?:是|设为|改为|叫|[:：=]| is )\s*(.{1,200})",
+                r"\s*(?:请)?(?:记住|长期设定|约定|请记下|remember|(?:确定|确认|定稿)(?=\s*[:：]))\s*[:：,，]?\s*([^:：=]{1,48}?)(?:是|设为|改为|叫|[:：=]| is )\s*(.{1,200})",
                 part,
                 re.I,
             )
-            if pair:
-                kept[pair[1].strip()] = dict(
-                    key=pair[1].strip(), value=pair[2], source=i + 1
+            if pair and not re.search(r"[?？]$|是不是|是否", part.strip()):
+                key = normalize("NFKC", pair[1].strip()).casefold()
+                kept.pop(key, None)
+                kept[key] = dict(
+                    key=pair[1].strip(), value=pair[2], userTurn=turn_number
                 )
             forget = re.fullmatch(
-                r"\s*(?:取消|忘掉|删除|forget)\s*(?:长期设定|设定|约定)?[:： ]*(.{1,48})",
+                r"\s*(?:取消|忘掉|忘记|删除|forget)\s*(?:长期设定|设定|约定)?[:： ]*(.{1,48})",
                 part,
                 re.I,
             )
             if forget:
-                kept.pop(forget[1].strip(), None)
-    return list(kept.values())[-16:]
+                kept.pop(normalize("NFKC", forget[1].strip()).casefold(), None)
+    return select_decisions(kept.values(), query)
 
 
 def revise(turn, instruction):
@@ -237,7 +245,7 @@ def independently_check(turn):
 
 
 def event_hash(e):
-    from .store import sha, dump
+    from .store import dump, sha
 
     return sha(dump(e))
 

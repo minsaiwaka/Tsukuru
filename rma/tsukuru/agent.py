@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
 import re
+import time
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
@@ -123,6 +123,7 @@ def validate_response(raw, plain):
     check(not plain or not calls, "纯对话模式不执行工具。")
     if row.get("finish_reason") == "tool_calls":
         check(calls, "缺少工具调用内容。")
+    seen = set()
     for c in calls:
         check(
             isinstance(c, dict) and isinstance(c.get("function"), dict),
@@ -131,16 +132,14 @@ def validate_response(raw, plain):
         f = c.get("function", {})
         check(
             isinstance(c.get("id"), str)
-            and c["id"]
+            and c["id"].strip()
             and isinstance(f.get("name"), str)
-            and f["name"]
+            and f["name"].strip()
             and isinstance(f.get("arguments"), str),
             "模型返回的工具调用格式不完整。",
         )
-    check(
-        len({c["id"] for c in calls}) == len(calls),
-        "同一批次的工具调用编号重复，未执行。",
-    )
+        check(c["id"] not in seen, "同一批次的工具调用编号重复，未执行。")
+        seen.add(c["id"])
     return msg
 
 
@@ -248,7 +247,7 @@ class Agent:
                             label=f"HTTP {status} · {delay:g} 秒后重试 {attempt + 1}/2",
                         )
                     elif status in (400, 413, 422) and re.search(
-                        r"context_length_exceeded|maximum context|context window|input is too long|上下文.*(长度|超限)",
+                        r"context_length_exceeded|maximum context|context window|exceeds the available context size|input is too long|上下文.*(长度|超限)",
                         str(data.get("error", "")),
                         re.IGNORECASE,
                     ):

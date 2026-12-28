@@ -60,7 +60,7 @@ VALUE = re.compile(
     re.I,
 )
 CHANGE = re.compile(
-    r"至少为|最多为|至多为|不低于|不高于|改|变为|变成|定为|调为|上调|下调|调成|调到|调至|增至|升到|加到|降到|降至|减至|加上?|减去?|[+-]\s*\d|调整|调高|降低|调低|提高|增加|减少|提升|设置|设为|设成|设到|设定|换成|=|\b(?:add|subtract|set|change|raise|reduce|increase|decrease|update)\b",
+    r"至少为|最多为|至多为|不低于|不高于|改|变为|变成|定为|调为|上调|下调|上浮|下浮|调成|调到|调至|增至|升到|加到|降到|降至|减至|加上?|减去?|[+-]\s*\d|调整|调高|降低|调低|提高|增加|减少|提升|设置|设为|设成|设到|设定|换成|=|\b(?:add|subtract|set|change|raise|reduce|increase|decrease|update)\b",
     re.I,
 )
 QUESTION = re.compile(
@@ -92,6 +92,8 @@ def stat_value(part, current, direction):
         .replace("加上去", "加上")
         .replace("上调", "调高")
         .replace("下调", "调低")
+        .replace("上浮", "调高")
+        .replace("下浮", "调低")
     )
     require(
         not re.search(
@@ -103,6 +105,22 @@ def stat_value(part, current, direction):
     old = re.search(r"(?:从|由|\bfrom\b)\s*(\d+)", part)
     if old:
         require(int(old[1]) == current, "指定的原值与工程不一致，请核对。")
+    rejected = re.fullmatch(
+        r"\s*(?:不是|并非)(?:要)?(?:改成|设为|改为|调到)\d{1,8}\s*[,;]\s*(?:而是|最终|最后|实际|请)(.+)[。.]?",
+        part,
+    )
+    if rejected:
+        part = rejected[1]
+    # A correction may repeat the value, omitting the field and its verb.
+    revision = re.fullmatch(
+        r"\s*(?:调|改|设)(?:为|到|成)\s*\d{1,8}[,。;]\s*"
+        r"(?:不对[,\s]*|等等[,\s]*|不[,\s]+|最后还是|最终还是)"
+        r"(?:我要的)?(?:最终值是|最后用|最终用|改为|调为|设为|改成)\s*(\d{1,8})[点。.,; ]*",
+        part,
+    )
+    if revision:
+        part = "=" + revision[1]
+    part = re.sub(r"^\s*降(?=\s*\d{1,8}\s*点)", "降低", part)
     if CORRECTION.search(part):
         latest = CORRECTION.split(part)[-1].strip(" ,:。")
         if re.fullmatch(r"\d{1,8}点?", latest):
@@ -132,8 +150,8 @@ def stat_value(part, current, direction):
         require(sign, "请明确百分比方向。")
         points = int(digits) * 100 + int((tenths or "").ljust(2, "0"))
         return (current * (10000 + sign * points) + 5000) // 10000
-    if re.fullmatch(r"\s*(加|减)\s*\d{1,8}\s*[。,.，]?\s*", part):
-        part = part.strip("。,.， ") + "点"
+    if re.fullmatch(r"\s*(加|减)\s*\d{1,8}\s*[。,.，、]?\s*", part):
+        part = part.strip("。,.，、 ") + "点"
     exact = VALUE.findall(part)
     deltas = list(RELATIVE.finditer(part))
     require(len(exact) + len(deltas) == 1, "请指定每项属性的目标值或增减点数。")
@@ -159,7 +177,140 @@ def stat_value(part, current, direction):
     return current + sign * int(digits)
 
 
+# Only an explicit, single-record predicate may yield a conditional edit.
+# Unknown branches, including mixed fields, remain read-only.
+COMPARISONS = {
+    "低于": int.__lt__,
+    "不足": int.__lt__,
+    "小于": int.__lt__,
+    "高于": int.__gt__,
+    "超过": int.__gt__,
+    "大于": int.__gt__,
+    "不低于": int.__ge__,
+    "不高于": int.__le__,
+    "等于": int.__eq__,
+}
+PREDICATE = re.compile(
+    r"(?:请)?(?:先)?(?:查|检查|看|核实|核对|确认)?(?:一下)?\s*敌人\s*(\d{1,8})\s*的?\s*"
+    r"(?:只在|仅在)?(?:现有|当前)?(?P<subject>[a-z一-龥]{1,6}?)\s*,?\s*"
+    r"(?:(?:若|如果|只有|当)\s*(?P<test>[a-z一-龥]{0,6}?)\s*)?(?P<op>"
+    + "|".join(COMPARISONS)
+    + r")\s*(\d{1,8})\s*"
+    r"(?:就|则|才|时)\s*(?:把|将)?(?P<target>[a-z一-龥]{0,6}?)\s*"
+    r"(?:调到|改到|改成|改为|设为|调整为|设成|补到|降低到|提高到)\s*(\d{1,8})\s*[,;]\s*"
+    r"(?:足够|否则|其他情况|达到或超过)(?:则|就)?(?:别动|不要动|不动|不改|保留|保持不变|保持|一项都不能改|只告诉我实际[a-z一-龥]{1,6})"
+    r"(?:,?并报原值)?[。.]?"
+)
+
+
+def branch(p, q):
+    q = re.sub(r"^只有(?=敌人\s*\d+)", "", q)
+    if re.search(r"(?:高于|大于|超过)\s*\d+\s*才", q):
+        q = re.sub(r"(?:没|未)超过就不动(?:,\s*报当前值)?[。.]?$", "否则不动", q)
+    # Allow a heading only when it names exactly the same record.
+    prefix, sep, tail = q.partition(",")
+    if sep and re.fullmatch(
+        r"(?:给|把)?敌人\s*\d+的?(?:数值|属性|参数)?(?:做个|做|设个|设)?(?:保底|上限|下限|封顶)",
+        prefix,
+    ):
+        if ENEMY.findall(prefix) == ENEMY.findall(tail):
+            q = tail.strip()
+    m = PREDICATE.fullmatch(q)
+    if not m or p.legacy:
+        return
+    index = PARAMS.get(m["subject"])
+    if index is None or any(
+        PARAMS.get(m[k]) != index for k in ("test", "target") if m[k]
+    ):
+        return
+    eid, _, _, op, limit, _, value = m.groups()
+    row = at(p.db.get("Enemies", []), int(eid))
+    if not row or row.get("id") != int(eid) or len(row.get("params", [])) != 8:
+        return
+    current = row["params"][index]
+    if type(current) is not int:
+        return
+    if "达到或超过" in q and op not in {"低于", "小于", "不足"}:
+        return
+    applies = COMPARISONS[op](current, int(limit)) and current != int(value)
+    return dict(
+        id=int(eid),
+        field=STAT_KEYS[index],
+        current=current,
+        operator=op,
+        threshold=int(limit),
+        target=int(value),
+        apply=applies,
+    )
+
+
+def attribute_pairs(q, stats):
+    """A parallel list needs an explicit order, a 1:1 match and distinct slots."""
+    if len(stats) < 2 or not re.search("分别|依次|都|均|统一|按.*顺序", q):
+        return
+    if not re.search(
+        r"(?:^|[。;,](?:之后|然后|再|另|再把|另把)?)(?:请|帮我|把|将|让|修改|调整|设置|仅|只|\s)*敌人\s*\d+\s*[,的]?\s*$",
+        q[: stats[0].start()],
+    ):
+        return
+    if not all(
+        re.fullmatch(r"\s*(?:和|、|,|与|及|以及)\s*", q[a.end() : b.start()])
+        for a, b in zip(stats, stats[1:])
+    ):
+        return
+    # Restrict parallel values to the current subject. Leave an independently
+    # requested dialogue clause to the event planner.
+    tail = q[stats[-1].end() :]
+    other = re.search(
+        r"[,;。]\s*(?:再|还|并|同时|另外)?(?:改|把|将|另把|修改).{1,40}(?:对白|台词|第一句|首句)",
+        tail,
+    )
+    if other and not re.search(r"\d|敌人|属性|参数", tail[other.start() :]):
+        q = q[: stats[-1].end() + other.start()]
+    tail = q[stats[-1].end() :].lstrip(" ,")
+    shared = re.fullmatch(
+        r"\s*(?:都|均|统一)(?:改到|改为|调到|调成|改成|设为|设置为|调为|调整为|设成|变成)\s*(\d{1,8})[。.]?",
+        tail,
+    )
+    if shared:
+        require(len({PARAMS[m[1]] for m in stats}) == len(stats), "属性名称重复。")
+        return q[: stats[0].start()] + ",".join(m[1] + "=" + shared[1] for m in stats)
+    values = re.fullmatch(
+        r"\s*(?:分别|依次|按(?:这个|上述|以上)?顺序)(?:改为|调到|调成|改成|设为|设置为|调为|调整为|设成|变成)\s*(\d{1,8}(?:\s*(?:和|、|,|与|及|以及)\s*\d{1,8})+)(?:,\s*(?:别换顺序|不要调换顺序|别弄反))?[。.]?",
+        tail,
+    )
+    if not values:
+        return
+    nums = re.findall(r"\d+", values[1])
+    require(
+        len(nums) == len(stats) and len({PARAMS[m[1]] for m in stats}) == len(stats),
+        "属性与数值需要一一对应。",
+    )
+    return q[: stats[0].start()] + ",".join(m[1] + "=" + v for m, v in zip(stats, nums))
+
+
 def enemy_contract(p, q):
+    # Isolate explicit assignment syntax from introductory field lists.
+    q = q.replace("调整至", "调至")
+    heading = re.fullmatch(
+        r"(?:只|仅)?(?:修改|调整|设置)(敌人\s*\d+)的?([^。;:]+)[。;:](.+)", q
+    )
+    if heading:
+        listed = re.split(r"\s*(?:、|和|与|,)\s*", heading[2])
+        slots = [PARAMS.get(k) for k in listed]
+        actual = [PARAMS[v[1]] for v in STAT.finditer(heading[3])]
+        if None not in slots and len(slots) >= 2:
+            require(
+                len(set(slots)) == len(slots) and sorted(slots) == sorted(actual),
+                "列出的属性与指定值不匹配。",
+            )
+            q = heading[1] + " " + heading[3]
+    # Discard only a fully delimited, explicitly withdrawn past proposal.
+    q = re.sub(
+        r"[。;]\s*(?:之前|先前|原来)(?:那个|的)?[a-z一-龥]{1,6}(?:改成|设为|改为)\d{1,8}的方案(?:作废|取消)[。.]?$",
+        "",
+        q,
+    )
     enemies = [int(a or b) for a, b in ENEMY.findall(q) if len(a or b) <= 8]
     stats = list(STAT.finditer(q))
     if (
@@ -170,6 +321,9 @@ def enemy_contract(p, q):
         or re.search("怎么(?:把|将)", q)
     ):
         return
+    if paired := attribute_pairs(q, stats):
+        q = paired
+        stats = list(STAT.finditer(q))
     if not CHANGE.search(q[stats[0].start() :]) and re.search(
         r"是多少|多少|当前|查询|查看|现在|查一下|核对|what|check", q
     ):
@@ -190,9 +344,27 @@ def enemy_contract(p, q):
     for i, m in enumerate(stats):
         index = PARAMS[m[1].lower()]
         part = q[m.end() : stats[i + 1].start() if i + 1 < len(stats) else None]
-        require(index not in fields, "同一属性出现多次，请确认目标值。")
+        if re.search(r"(?:调整|设置|修改)\s*敌人", q) and re.match(r"\s*至\s*\d", part):
+            part = re.sub(r"^\s*至", "调至", part)
+        part = re.sub(
+            r"^(\s*(?:改|调|设)(?:为|成|到)\s*\d+),\s*不,\s*(?=改为|调为|设为)",
+            r"\1,不对,",
+            part,
+        )
+        if index in fields:
+            require(
+                (
+                    CORRECTION.search(q[stats[i - 1].end() : m.start()])
+                    or re.search(r"算了|最后|最终", q[stats[i - 1].end() : m.start()])
+                    and VALUE.search(part)
+                )
+                and PARAMS[stats[i - 1][1]] == index,
+                "同一属性出现多次，请确认目标值。",
+            )
+            fields.remove(index)
         if re.match(
-            r"\s*(?:(?:仍|继续)?(?:保留|保持原样|不变|不动|维持原值|保持不变))", part
+            r"\s*(?:(?:仍|继续)?(?:保留|保持原样|不变|不动|维持原值|保持不变|不跟着调))",
+            part,
         ):
             fields.append(index)
             continue
@@ -211,6 +383,12 @@ def enemy_contract(p, q):
         )
         if delta and (delta[1], delta[3]) in (("add", "to"), ("subtract", "from")):
             part = ("+" if delta[1] == "add" else "-") + delta[2] + " " + part
+        # A leading change verb can govern several values written as field=number
+        # or field 为 number. A question about the existing record never qualifies.
+        if re.search(r"(?:修改|调整|设置|设定|更改)\s*(?:敌人|怪物)", q) and re.match(
+            r"\s*为\s*\d", part
+        ):
+            part = re.sub(r"^\s*为", "=", part)
         value = stat_value(part, before[index], direction)
         require(
             int(index == 0) <= value <= 99999999, "属性值超出范围，生命值必须大于零。"

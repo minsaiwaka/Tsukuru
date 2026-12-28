@@ -117,3 +117,32 @@ def hybrid_notes(payload, args):
         }
         for i in fuse(dense, lexical)[:6]
     ]
+
+
+def excerpt(text, query, size=600):
+    """Keep the matching passage, even when the note is longer than the prompt budget."""
+    if len(text) <= size:
+        return text
+    stride = max(1, size // 2)
+    starts = list(range(0, len(text) - size, stride)) + [len(text) - size]
+    spans = [text[i : i + size] for i in starts]
+    order = rank(query, spans)
+    return spans[order[0] if order else 0]
+
+
+def select_decisions(values, query, limit=16):
+    """Prefer explicit references, then relevant facts and recent confirmations."""
+    rows = list(values)
+    if len(rows) <= limit:
+        return rows
+    q = unicodedata.normalize("NFKC", query).casefold()
+    exact = [
+        i
+        for i in reversed(range(len(rows)))
+        if unicodedata.normalize("NFKC", rows[i]["key"]).casefold() in q
+    ]
+    matches = rank(query, [v["key"] + " " + v["value"] for v in rows]) if q else []
+    chosen = list(dict.fromkeys([*exact, *matches, *reversed(range(len(rows)))]))[
+        :limit
+    ]
+    return [rows[i] for i in sorted(chosen)]

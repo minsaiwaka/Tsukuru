@@ -34,9 +34,16 @@ def configure(b):
     check(provider not in ("local", "llamacpp") or local, "请选择兼容服务。")
     if protocol == "chat" and url.rstrip("/").endswith("/v1"):
         url = url.rstrip("/") + "/chat/completions"
-    return dict(
+    config = dict(
         url=url, model=model, protocol=protocol, plain=bool(b.get("plain")), local=local
     )
+    if (
+        provider == "llamacpp"
+        and local
+        and model.casefold().startswith(("qwen3-", "qwen3:"))
+    ):
+        config["qwenLocal"] = True
+    return config
 
 
 def encode(api, token, messages, tools):
@@ -54,6 +61,12 @@ def encode(api, token, messages, tools):
         tools = []
     if family == "chat":
         body = dict(model=model, messages=messages, stream=True)
+        if api.get("qwenLocal") and not api["plain"]:
+            body.update(
+                chat_template_kwargs={"enable_thinking": False},
+                stream_options={"include_usage": True},
+                temperature=0,
+            )
         if tools:
             body["tools"] = [dict(type="function", function=t) for t in tools]
     elif family == "responses":

@@ -5,12 +5,12 @@ todo.py (MIT, LangChain, Inc.). Loop detection adapted from OpenHands SDK's
 stuck_detector.py (MIT, 2026 OpenHands contributors). See THIRD_PARTY_NOTICES.md.
 """
 
-from itertools import zip_longest
 import json
 import re
+from itertools import zip_longest
 
-from .store import check, sha
 from .semantics import SPEECH
+from .store import check, sha
 
 CORE = "project resolve_task ask_project inspect_map search_project select_tools recall_project set_goals write_todos verify audit read_skill".split()
 FORGE = re.compile(
@@ -35,7 +35,7 @@ PATTERNS = {
     "route": r"多少\s*(?:格|步)|几格|步数|最短路|最短距离|几个格子|多长的路|走几步|怎么走|怎么去|能到|到达|走到|通往|寻路|路径|路线|路程|多远|几步|怎么过去|走不|可达|动线|路途|脚程|route|path|reach|walk|get to|distance|steps?\b",
     "dialogue": SPEECH
     + r"|原话|原文|说的话|发言|说话|对白|台词|对话|说什么|说了|说[「“\"]|文本|剧情|dialog|speech|says?|lines?|text",
-    "transfer": r"带我去|通向|送去|送到|传到|传送|落在地图|目标图|指向|送人的地方|场所移动|转移玩家|落点|回程|出口|入口|去不了|门往|teleport|transfer|landing|exits?|door",
+    "transfer": r"带我去|通到|通往哪|去向|通向|送去|送到|传到|传送|落在地图|目标图|指向|送人的地方|场所移动|转移玩家|落点|回程|出口|入口|去不了|门往|teleport|transfer|landing|exits?|door",
     "event": r"事件|奖励|重复|分支|选项|回访|开关|变量|金币|扣款|卡死|触发|再聊|再对话|npc|event|reward|repeat|switch|variable|branch|gold|choice",
     "map": r"地图|图块|图层|地形|区域|通行|构图|map|tile|layer|terrain",
     "quest": r"支线|任务链|委托|剧情任务|交付任务|quest",
@@ -45,7 +45,7 @@ PATTERNS = {
     "plan": r"计划|企划|阶段|设计文档|制作流程|plan|milestone|roadmap",
 }
 READ_ONLY = re.compile(
-    r"只(?:给我)?(?:说说|解释|想了解)|仅解释|不动手|别真|只打听|只咨询|保留现状|不实际(?:调整|修改)|咨询|只想知道|只要方法|只给方案|只讲|只提供|不执行|不操作|仅建议|仅讨论|不做修改|保持(?:工程|项目)不变|不用改|不需要改|不改动|不更改|不动工程|不改工程|不改图|不修改|不写入|不生成草稿|保持工程原样|仅询问|只(?:读|查|看|检查|分析|解释|给建议|做检查)|(?:不要|不许|先别|别|暂不|禁止|无需|不做|不能).{0,8}(?:碰|动|改|写|编辑|新增|创建|生成草稿)|仅查看|只浏览|不允许修改|保持原样|保留原样|"
+    r"只(?:给我)?(?:说说|解释|想了解)|仅解释|不动手|别真|只打听|只咨询|保留现状|不实际(?:调整|修改)|咨询|只想知道|只要方法|只给方案|只讲|只提供|不执行|不操作|仅建议|仅讨论|不做修改|保持(?:工程|项目)不变|不用改|不需要改|不改动|不更改|不动工程|不改工程|不改图|不修改|不写入|不生成草稿|保持工程原样|仅询问|只(?:读|查|看|检查|分析|解释|给建议|做检查)|(?:不要|不许|先别|(?<!分)别|暂不|禁止|无需|勿|不做|不能).{0,8}(?:碰|动|改|写|编辑|新增|创建|生成草稿)|仅查看|只浏览|不允许修改|保持原样|保留原样|"
     r"\bonly (?:look|explain|show|read|check)|\bkeep (?:it|the project) as is|\bread[- ]only\b|\b(?:do not|don['’]t|never|without|no)\s+(?:\w+\s+){0,2}(?:edit|chang|writ|modif|draft|touch)|\b(?:inspect|check|analyse|analyze) only\b",
     re.I,
 )
@@ -79,7 +79,10 @@ def select_names(names, valid, limit=20):
             invalid.append(name)
         elif name not in chosen and len(chosen) < limit:
             chosen.append(name)
-    check(not invalid, "未知或未授权工具 " + ", ".join(invalid))
+    if invalid:
+        from .safety import ToolUnavailable
+
+        raise ToolUnavailable("未知或未授权工具 " + ", ".join(invalid))
     return chosen
 
 

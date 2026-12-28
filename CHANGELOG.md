@@ -6,6 +6,13 @@
 
 [← Tsukuru](README.md)
 
+## 1.0.1
+
+- Reduced repeated requests for local Qwen3 queries and drafts. Improved checks for characters, dialogue and rewards in multi-map quests.
+- Improved multi-step planning, conditional changes and mid-task corrections. Failed reads can be retried and results are checked against the draft.
+- Search linked worldbuilding, 2D and 2.5D art guides in the library. Long notes and earlier decisions are easier to find.
+- Refined the chat timeline, step status and library layout.
+
 ## 1.0.0
 
 - Recover interrupted saves, preview restores and confirm conflicts with external edits.

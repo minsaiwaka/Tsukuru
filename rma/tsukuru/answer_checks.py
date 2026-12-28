@@ -8,9 +8,10 @@ feedback for corrections, and a hard stop on unresolved discrepancies.
 """
 
 import re
-from .semantics import words, POINT
-from .understand import MAP
+
 from .contracts import PARAMS, STAT
+from .semantics import POINT, words
+from .understand import MAP
 
 COUNT = re.compile(
     r"(?<![\d.])(\d{1,8}|[零〇一二两三四五六七八九十百千]+)\s*(?:步|格|steps?\b|tiles?\b)",
@@ -208,6 +209,16 @@ def route_checks(p, text, rows, goals):
         for r, part in grouped:
             yield from route_checks(p, part, [r], goals)
         return
+    from .read_reports import FACING
+
+    # Explicit direction legends are independent of path validity.
+    if any(
+        FACING[int(code)] != label
+        for code, label in re.findall(
+            r"(?<!\d)([2468])\s*(?:=|代表|表示)\s*(?:向|朝)?([上下左右])", text
+        )
+    ):
+        yield "方向编号与工程不符，请核对移动方向。"
     claims = [integer(x) for x in COUNT.findall(text)]
     distances = [r["distance"] for r in routes]
     if len(routes) > 1:
@@ -238,6 +249,9 @@ def route_checks(p, text, rows, goals):
         yield f"本次路线回执为最短 {distance} 步。"
 
 
+TRIGGER_MISMATCH = "触发方式与事件页不符，请区分接触触发和朝向。"
+
+
 def landing_checks(p, text, rows, goals):
     # Three-number destinations and raw six-field MV transfer commands
     # are not x,y pairs. Convert them first, ignoring other numeric arrays.
@@ -256,6 +270,36 @@ def landing_checks(p, text, rows, goals):
         return
     for r in transfers:
         points = r["landings"]
+        if (
+            len(transfers) == 1
+            and points
+            and not any(
+                row.get("args", {}).get("eventId") and row["args"] != r.get("args")
+                for row in rows
+            )
+        ):
+            from .read_reports import TRIGGERS
+
+            args = r.get("args", {})
+            if args.get("mapId") and args.get("eventId"):
+                pages = p.event(args["mapId"], args["eventId"])["pages"]
+                modes = {
+                    pages[v["page"] - 1].get("trigger")
+                    for v in points
+                    if v.get("page") and 1 <= v["page"] <= len(pages)
+                }
+                if len(modes) == 1:
+                    actual = next(iter(modes))
+                    if type(actual) is int and 0 <= actual < len(TRIGGERS):
+                        for m in re.finditer(
+                            r"(?:触发(?:方式|条件)?|启动方式)\s*(?:为|是|:)\s*("
+                            + "|".join(TRIGGERS)
+                            + r")",
+                            text,
+                        ):
+                            if m[1] != TRIGGERS[actual]:
+                                yield TRIGGER_MISMATCH
+                                break
         if not points or any(h["status"] != "clear" for h in points):
             for part in re.split(r"[。;!?，,\n]", text):
                 if len(rows) > 1 and not re.search(
@@ -409,10 +453,12 @@ def attribute_summary(p, job, en):
             return
         values = foe["values"]
         order = keys[:]
-        if re.search("高到低|降序|descending|低到高|升序|ascending", query):
-            order.sort(
-                key=values.get, reverse=bool(re.search("高到低|降序|descending", query))
-            )
+        descending = re.search("高到低|大到小|降序|descending", query)
+        ascending = re.search("低到高|小到大|升序|ascending", query)
+        if descending and ascending:
+            return
+        if descending or ascending:
+            order.sort(key=values.get, reverse=bool(descending))
         label = ("Enemy" if en else "敌人") + f" {foe['id']} · {foe['name']}"
         result.append(label + "   " + " · ".join(f"{k} {values[k]}" for k in order))
     return "\n".join(result)

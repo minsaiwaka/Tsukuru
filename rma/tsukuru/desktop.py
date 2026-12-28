@@ -30,11 +30,11 @@ from PySide6.QtWidgets import (
 
 from . import __version__
 from .catalog import resource
+from .conversation import Conversation
 from .engine import Engine
 from .plan import blueprint
 from .providers import ENDPOINTS, configure
 from .shell import Shell, mark
-from .conversation import Conversation
 from .store import ROOT, Store, check, dump
 from .widgets import (
     STYLE,
@@ -228,6 +228,9 @@ class Window(Conversation, Shell, QWidget):
         self.page_names = PAGES
         self.selection = None
         self.local_mode = False
+        # The optional offline launcher supplies a one-use service credential.
+        # Never pass it to plugins or persist it in the profile.
+        self.offline_session = os.environ.pop("TSUKURU_QWEN_SESSION", "")
         self.setup_shell()
 
     def launch(self, coro, done=None, msg="处理中…"):
@@ -421,8 +424,8 @@ class Window(Conversation, Shell, QWidget):
         )
 
     def review_walk(self, data):
-        from PySide6.QtWidgets import QSlider
         from PySide6.QtGui import QPixmap
+        from PySide6.QtWidgets import QSlider
 
         dialog = QDialog(self)
         dialog.setWindowTitle(self.L("逐帧检查", "Frame review"))
@@ -1134,8 +1137,8 @@ class Window(Conversation, Shell, QWidget):
         from PySide6.QtWidgets import (
             QDialog,
             QDialogButtonBox,
-            QVBoxLayout,
             QPlainTextEdit,
+            QVBoxLayout,
         )
 
         folder = self.backups.currentData()
@@ -1358,6 +1361,14 @@ class Window(Conversation, Shell, QWidget):
         self.config = self.e.store.get("desktop-model", {}) or self.e.store.get(
             "models", {}
         ).get("chat", {})
+        if self.offline_session:
+            self.config = dict(
+                provider="llamacpp",
+                model="Qwen3-4B",
+                endpoint="http://127.0.0.1:18145/v1",
+                key=self.offline_session,
+                plain=False,
+            )
         c = self.config
         self.provider.setCurrentIndex(
             max(0, self.provider.findData(c.get("provider", "local")))
@@ -1370,13 +1381,26 @@ class Window(Conversation, Shell, QWidget):
         self.request_budget.setValue(c.get("requestLimit", 36))
         self.time_budget.setValue(c.get("timeLimit", 900) // 60)
         self.plain.setChecked(bool(c.get("plain")))
-        self.keep.setChecked(bool(c))
+        self.keep.setChecked(bool(c) and not self.offline_session)
         self.lang.setCurrentIndex(max(0, self.lang.findData(self.ws.language)))
         self.set_local(not c.get("model"))
         em = self.e.store.get("embedding", {})
         self.emburl.setText(em.get("endpoint", ""))
         self.embmodel.setText(em.get("model", ""))
         self.embkey.setText(em.get("key", ""))
+        if self.offline_session:
+            self.key.clear()
+            for field in (
+                self.provider,
+                self.endpoint,
+                self.model,
+                self.key,
+                self.keep,
+                self.embkey,
+                self.embmodel,
+                self.emburl,
+            ):
+                field.setEnabled(False)
 
     def save_config(self):
         c = dict(
@@ -1395,6 +1419,17 @@ class Window(Conversation, Shell, QWidget):
         )
 
         async def task():
+            if self.offline_session:
+                await self.ws.handle(
+                    "language", self.payload(language=self.lang.currentData())
+                )
+                self.config.update(
+                    plain=c["plain"],
+                    requestLimit=c["requestLimit"],
+                    timeLimit=c["timeLimit"],
+                )
+                self.set_local(False)
+                return
             if c["model"]:
                 configure(c)
             await self.ws.save("desktop-model", c if self.keep.isChecked() else {})

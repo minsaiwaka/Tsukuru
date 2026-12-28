@@ -2,10 +2,13 @@
 
 from datetime import datetime
 from html import escape
+
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QListWidget, QWidget, QVBoxLayout
-from .lore import Library, KINDS
-from .widgets import line, btn, choose, label, viewer, box, row
+from PySide6.QtWidgets import QListWidget, QVBoxLayout, QWidget
+
+from .design_library import cards
+from .lore import KINDS, Library
+from .widgets import box, btn, choose, label, line, row, viewer
 
 
 class LorePanel(QWidget):
@@ -25,6 +28,7 @@ class LorePanel(QWidget):
         self.add = btn("", lambda: host.edit_lore(""), "go")
         self.count = label("", "muted")
         self.results = QListWidget()
+        self.results.setObjectName("loreResults")
         self.results.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.results.setTextElideMode(Qt.ElideRight)
         self.results.setAlternatingRowColors(False)
@@ -36,12 +40,14 @@ class LorePanel(QWidget):
         self.back = btn("", self.previous)
         self.edit = btn("", self.edit_current)
         self.preview = viewer()
+        self.preview.setObjectName("lorePreview")
         self.preview.setOpenExternalLinks(False)
         self.preview.anchorClicked.connect(self.follow)
         self.order = choose()
         self.order.setMinimumWidth(134)
         self.more = btn("", self.options)
         top = row((self.query, 1), self.filter, self.order, self.more, self.add)
+        self.count.setMinimumHeight(self.back.sizeHint().height())
         left = box(self.count, (self.results, 1))
         right = box(row(self.back, (self.source, 1), self.edit), (self.preview, 1))
         layout = QVBoxLayout(self)
@@ -78,11 +84,19 @@ class LorePanel(QWidget):
             return
         tr = self.trx
         self.index = Library(
-            d["journal"], d["facts"], self.host.ws.note["text"], self.host.e.book.rows
+            d["journal"],
+            d["facts"],
+            self.host.ws.note["text"],
+            self.host.e.book.rows,
+            cards(bool(getattr(self.host, "english", False))),
         )
         self.query.setPlaceholderText(
-            tr("搜索人物、地点、设定或 #标签", "Search people, places, facts or #tags")
+            tr("搜索记忆、设计参考或 #标签", "Search memories, guides or #tags")
         )
+        self.query.setAccessibleName(tr("搜索知识库", "Search library"))
+        self.results.setAccessibleName(tr("搜索结果", "Results"))
+        self.filter.setAccessibleName(tr("来源", "Source"))
+        self.order.setAccessibleName(tr("检索方式", "Search mode"))
         self.add.setText(tr("新建笔记", "New note"))
         self.more.setText(tr("管理", "Manage"))
         order = self.order.currentIndex()
@@ -129,10 +143,26 @@ class LorePanel(QWidget):
                 if mode == 2 and item.time
                 else ""
             )
-            self.results.addItem(title[:90] + "\n" + date + tr(*KINDS[key[0]]))
+            if key[0] == "guide":
+                group = item.body.splitlines()[0].lstrip("#")
+                caption = (
+                    group
+                    if self.filter.currentData() == "guide"
+                    else tr(*KINDS["guide"]) + " · " + group
+                )
+            else:
+                caption = date + tr(*KINDS[key[0]])
+            self.results.addItem(title[:90] + "\n" + caption)
         self.results.blockSignals(False)
         n = len(self.keys)
-        self.count.setText(tr(f"{n} 条记忆", f"{n} results"))
+        self.count.setText(tr(f"{n} 条结果", f"{n} results"))
+        self.more.setEnabled(
+            bool(
+                n
+                or self.host.data["journal"].get("noteUndo")
+                or self.query.text().strip()
+            )
+        )
         if not n:
             self.key = None
             self.actions = []
@@ -141,7 +171,7 @@ class LorePanel(QWidget):
             self.back.setEnabled(False)
             self.preview.setPlainText(
                 tr("没有匹配的记忆", "No matches")
-                if self.index.items
+                if self.query.text() or self.filter.currentData()
                 else tr("暂无记忆", "No memories yet")
             )
         else:
@@ -168,6 +198,8 @@ class LorePanel(QWidget):
             else ""
         )
         source = self.trx(*KINDS[key[0]])
+        if key[0] == "guide":
+            source += self.trx(" · 内置", " · Built in")
         if key[0] == "task":
             source += self.trx(" · 历史摘要", " · Historical excerpt")
         text = "  ·  ".join(v for v in (source, date, item.source) if v)
@@ -188,7 +220,9 @@ class LorePanel(QWidget):
     def options(self):
         tr = self.trx
         menu = []
-        if self.host.e.store.get("embedding", {}).get("endpoint"):
+        if self.filter.currentData() != "guide" and self.host.e.store.get(
+            "embedding", {}
+        ).get("endpoint"):
             menu.append((tr("语义搜索", "Semantic search"), self.semantic))
         if self.key:
             menu.append((tr("关系图", "Graph"), self.graph))
@@ -213,6 +247,7 @@ class LorePanel(QWidget):
 
     def semantic(self):
         from PySide6.QtWidgets import QMessageBox
+
         from .embedding import query
 
         term = self.query.text().strip()
@@ -279,7 +314,7 @@ class LorePanel(QWidget):
             self.host.update_book("delete_note", name=self.key[1])
 
     def link_notes(self):
-        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QAbstractItemView
+        from PySide6.QtWidgets import QAbstractItemView, QDialog, QDialogButtonBox
 
         if not self.key:
             return
@@ -304,8 +339,8 @@ class LorePanel(QWidget):
             )
 
     def graph(self):
-        from PySide6.QtWidgets import QDialog, QGraphicsView, QGraphicsScene
-        from PySide6.QtGui import QPen, QBrush, QColor
+        from PySide6.QtGui import QBrush, QColor, QPen
+        from PySide6.QtWidgets import QDialog, QGraphicsScene, QGraphicsView
 
         if not self.key:
             return

@@ -5,11 +5,11 @@ from __future__ import annotations
 import re
 import unicodedata
 from copy import deepcopy
-from uuid import uuid4
 from pathlib import Path
+from uuid import uuid4
 
 from .memory import rank, recall
-from .store import check, dump, now, sha, child
+from .store import check, child, dump, now, sha
 
 
 def normalize(k):
@@ -561,6 +561,8 @@ class Book:
         )
 
     def lookup(self, p, sid, q, continuing=False):
+        from .memory import excerpt
+
         terms = [q]
         for group in self.data["aliases"]:
             if any(normalize(v) in normalize(q) for v in group):
@@ -599,7 +601,7 @@ class Book:
             conflicts=facts["conflicts"],
             priorWork=prior,
             notes=[
-                dict(name=v["name"], excerpt=v["text"][:600])
+                dict(name=v["name"], excerpt=excerpt(v["text"], q))
                 for v in best(notes, lambda i: i["name"] + " " + i["text"])
             ],
             lessons=best(self.data["lessons"], lambda r: r["text"])

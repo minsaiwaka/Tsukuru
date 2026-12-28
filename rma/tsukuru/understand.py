@@ -6,16 +6,16 @@ from unicodedata import normalize
 from .orchestration import READ_ONLY, intents
 from .project import active, at
 from .semantics import (
-    EDIT,
-    POINT,
     CORRECTION,
+    EDIT,
     ENEMY,
-    REPLACEMENT,
+    POINT,
     PREFIX_LITERAL,
     QUOTES,
     REPLACE_VERB,
-    source_and_destination,
+    REPLACEMENT,
     reference_ids,
+    source_and_destination,
 )
 
 DEMO = {
@@ -436,10 +436,19 @@ def clauses(text):
     masked = QUOTES.sub(lambda m: " " * len(m[0]), text)
     masked = re.sub(r"\d+\s*[,，、]\s*\d+", lambda m: " " * len(m[0]), masked)
     start = 0
-    for sep in SEPARATOR.finditer(masked):
-        if text[start : sep.start()].strip():
-            yield text[start : sep.start()].strip()
-        start = sep.end()
+    # A complete quoted sentence can be followed directly by another named
+    # edit. A quote alone, including punctuation inside it, is never a verb.
+    boundaries = [sep.span() for sep in SEPARATOR.finditer(masked)]
+    for m in QUOTES.finditer(text):
+        if re.match(
+            r"[^,，。；;「」“”]{1,32}?(?:的?传送(?:改|设|换|到|去)|的(?:对白|台词)(?:改|设|换))",
+            text[m.end() : m.end() + 42],
+        ):
+            boundaries.append((m.end(), m.end()))
+    for a, b in sorted(boundaries):
+        if text[start:a].strip():
+            yield text[start:a].strip()
+        start = b
     if text[start:].strip():
         yield text[start:].strip()
 
@@ -488,22 +497,120 @@ def qualifiers(text):
         start = stop.end() if stop else end
         if not part:
             continue
+        metadata = re.search(
+            r"(?:不用|不要|别|无需)(?:更改|改|动)(?:事件)?(?:名|名字|名称)$", part
+        )
+        if metadata and metadata.start() and part[metadata.start() - 1] in '」』”"':
+            kept.append(part[: metadata.start()])
+            protected.add("metadata")
+            continue
+        # A protection following closing quotation marks is outside the literal.
+        tail = re.search(
+            r"(?:(?:别动|不要动|别改|不改)(?:另[一外]|其[他余])(?:张|个)?地图(?:上)?的?同名(?:事件|角色|人物|NPC)|(?:另[一外]|其[他余])(?:张|个)?地图(?:上)?的?同名(?:事件|角色|人物|NPC)(?:别动|不改|保持不变|不要动))$",
+            part,
+            re.I,
+        )
+        if not tail:
+            # A trailing restriction can name the excluded map. Only remove
+            # it when there is exactly one different, explicit target map.
+            named = re.search(
+                r"(?:(?:别改|不要动|不要改|别动)地图\s*(\d{1,5})的?同名(?:事件|角色|人物|NPC)|地图\s*(\d{1,5})的?同名(?:的|角色|事件)(?:别碰|不动|不要碰|不改))$",
+                part,
+                re.I,
+            )
+            if named:
+                ids = {
+                    int(v)
+                    for v in re.findall(
+                        r"地图\s*(\d{1,5})",
+                        masked[: end - len(named[0])] + masked[end:],
+                    )
+                }
+                if len(ids) == 1 and int(named[1] or named[2]) not in ids:
+                    tail = named
+        if tail and tail.start() and part[tail.start() - 1] in '」』”"':
+            kept.append(part[: tail.start()])
+            protected.add("otherMaps")
+            continue
         scope = re.sub(r"^(?:请|务必|也)?(?:把|将)\s*", "", part)
         limitation = LIMITED.fullmatch(scope)
         # Resolve negative field constraints separately from global prohibitions.
-        from .contracts import STAT, PARAMS
+        from .contracts import PARAMS, STAT
 
         negative = re.fullmatch(
-            r"(?:请|先)?(?:别|不要|不|无需|禁止)(?:动|改动|修改|改|碰|更改)\s*(.+)",
+            r"(?:请|先)?(?:别|不要|不|不用|无需|禁止|勿)(?:连带|同时|一起)?(?:动|改动|修改|改|碰|更改)\s*(.+)",
             scope,
         )
-        if negative:
-            target = fold(negative[1])
+        suffix = re.fullmatch(
+            r"(.{1,26}?)(?:请|也|先|留着)?(?:(?:别|不要|不|无需|禁止|勿)(?:动|改动|修改|改|碰|更改)|保持原样|保持不变)",
+            scope,
+        )
+        fixed_stat = re.fullmatch(
+            r"(.{1,12}?)(?:保持原值|照旧|保持原样|保持不变|不变)", fold(scope)
+        )
+        if fixed_stat and STAT.fullmatch(fixed_stat[1]):
+            protected.add("stat:" + str(PARAMS[fixed_stat[1]]))
+            continue
+        if negative or suffix:
+            target = fold((negative or suffix)[1])
+            if target.startswith("它的") and STAT.fullmatch(target[2:]):
+                target = target[2:]
+            if re.fullmatch(
+                r"(?:另[一外]|其[他余])(?:张|个)?地图(?:上)?的?同名(?:事件|角色|人物|npc)",
+                target,
+            ):
+                protected.add("otherMaps")
+                continue
+            other = re.fullmatch(
+                r"地图\s*(\d{1,5})\s*(?:上)?的?同名(?:事件|角色|人物|npc|的)", target
+            )
+            if other:
+                mids = {int(v) for v in re.findall(r"地图\s*(\d{1,5})", masked)}
+                if (
+                    len(mids) == 2
+                    and masked.count(scope) == 1
+                    and not re.search(
+                        r"地图\s*0*" + str(int(other[1])) + r"(?!\d)",
+                        masked.replace(scope, ""),
+                    )
+                ):
+                    protected.add("otherMaps")
+                    continue
+            # Parse a complete list of protected domains together. Leave
+            # mixed or unknown lists untouched, preserving the global guard.
+            groups = {
+                "台词": "dialogue",
+                "对白": "dialogue",
+                "地图事件": "maps",
+                "地图": "maps",
+                "角色": "actors",
+                "角色数值": "actors",
+                "角色属性": "actors",
+                "人物": "actors",
+                "敌人": "enemies",
+                "敌人属性": "enemies",
+            }
+            domains = re.split(r"(?:[、和与及]|以及)", target)
+            if domains and all(s in groups for s in domains):
+                protected.update(groups[s] for s in domains)
+                continue
+            if target in ("攻击相关参数", "攻击属性", "攻击相关属性"):
+                protected.update({"stat:2", "stat:4"})
+                continue
             if STAT.fullmatch(target):
                 protected.add("stat:" + str(PARAMS[target]))
                 continue
             if target in ("技能列表", "技能", "名字", "名称", "事件名", "事件名称"):
                 protected.add("metadata")
+                continue
+            if target in {"装备", "装备栏", "武器", "防具"}:
+                protected.add("equipment")
+                continue
+            if target in {"地图", "地图数据", "图块", "地图事件"}:
+                protected.add("maps")
+                continue
+            if target in {"人物", "角色", "角色数据"}:
+                protected.add("actors")
                 continue
             if target in ("敌人", "敌人属性", "敌人数据"):
                 protected.add("enemies")
@@ -515,9 +622,17 @@ def qualifiers(text):
             protected.add("metadata")
             continue
         if re.fullmatch(
-            r"(?:仍|继续|请)?(?:保持|保留)(?:现在的|当前的|原有的)?传送(?:不变)?", scope
+            r"(?:仍|继续|请)?(?:(?:保持|保留)(?:现在的|当前的|原有的)?传送(?:不变)?|(?:现有|原有|当前)?传送(?:点|连接|路线|落点)?(?:保持|维持|照旧|保留|不改|不动|别动|不能动|不变)(?:原样|原状|不变)?)",
+            scope,
         ):
             protected.add("preserveLanding")
+            continue
+        if re.fullmatch(
+            r"(?:另[一外]|其[他余])(?:张|个)?地图(?:上)?的?同名(?:事件|角色|人物|NPC)(?:别动|不改|保持不变|不要动)",
+            scope,
+            re.I,
+        ):
+            protected.add("otherMaps")
             continue
         # A list of stat names can qualify the same preservation clause.
         # Carry the slot IDs to planning, so an explicit conflict fails closed.
@@ -552,7 +667,8 @@ def qualifiers(text):
 # Split at full boundaries, then consume only neutral grammatical tokens.
 # Never discard a partial clause, a quoted statement, a negation or a number.
 INTRO = re.compile(
-    r"(?:麻烦|拜托|劳烦|请|帮我|你|您|按照|按|照|以下|下面|这些|如下|"
+    r"(?:一共|总计|总共|共)[两三四五六七八九十\d](?:处|项)|"
+    r"(?:(?:给我|请|帮我)?(?:同时|一并)?改[两三四五六七八九十\d](?:处|项)|麻烦|拜托|劳烦|请|帮我|你|您|按照|按|照|以下|下面|这些|如下|"
     r"要求|指示|内容|来|帮忙|处理|这一项|这件事|一下|任务|吧|需求|问题|"
     r"(?:我)?有(?:一)?(?:件事|个(?:需求|请求|问题|任务))|"
     r"(?:本|这)(?:轮|次|回合|回|一轮|一次)|在(?:当前|这个|本|该)(?:工程|项目)(?:里|中|内))"
@@ -586,12 +702,96 @@ NO_ACTION = re.compile(
 )
 
 
+def _bind_named_clauses(p, text):
+    """Normalize complete clauses only for a unique named event in the project."""
+    if not re.search(
+        "新落点|送往|传送去|传送到|传送目标|代替原话|代替原句|改口说", text
+    ):
+        return text
+    start = 0
+    parts = []
+    # In a multi-object instruction, separate a literal from the next
+    # named edit before binding either object. A period inside stays literal.
+    text = QUOTES.sub(
+        lambda match: (
+            match[0]
+            + (
+                "，"
+                if re.match(
+                    r"[^,，。；;「」“”]{1,32}?的?传送(?:改|设|换|到|去)",
+                    text[match.end() : match.end() + 42],
+                )
+                else ""
+            )
+        ),
+        text,
+    )
+    masked = QUOTES.sub(lambda m: " " * len(m[0]), text)
+    masked = re.sub(r"\d+\s*[,，]\s*\d+", lambda m: " " * len(m[0]), masked)
+    for sep in [*re.finditer(r"[。；;，,\n]", masked), None]:
+        stop = sep.start() if sep else len(text)
+        raw = text[start:stop]
+        start = stop + 1
+        label = None
+        reverse = re.fullmatch(
+            r"\s*(地图\s*\d+\s*[（(]\s*\d+\s*[,，]\s*\d+\s*[）)])是([^，。；;「」“”]{1,40}?)的?传送的新落点\s*",
+            raw,
+        )
+        direct = re.fullmatch(
+            r"\s*(?:把|将|修复)?([^，。；;「」“”]{1,40}?)(?:的?传送[去到]|的?传送目标改到|送往)(地图\s*\d+\s*[（(]\s*\d+\s*[,，]\s*\d+\s*[）)])\s*",
+            raw,
+        )
+        speech = re.fullmatch(
+            r"(?:请)?(?:分别处理.{1,4}[，,])?([^，。；;「」“”]{1,40}?)说(「[^「」]+」|“[^“”]+”)这句代替原[话句]",
+            raw,
+        )
+        if not speech:
+            speech = re.fullmatch(
+                r"\s*([^，。；;「」“”]{1,40}?)改口说(「[^「」]+」|“[^“”]+”)\s*", raw
+            )
+        if reverse:
+            dest, label = reverse.groups()
+        elif direct:
+            label, dest = direct.groups()
+        elif speech:
+            label, literal = speech.groups()
+        if (
+            label
+            and sum(
+                bool(e and e.get("name") == label)
+                for m in p.maps.values()
+                for e in m["events"]
+            )
+            == 1
+        ):
+            raw = label + ("的对白改成" + literal if speech else "的传送改到" + dest)
+        parts.append(raw + (sep[0] if sep else ""))
+    return "".join(parts)
+
+
 def understand(p, text, aliases=(), history=(), selected=None):
     unquoted = QUOTES.sub(" ", text)
     prohibited = bool(NO_ACTION.search(unquoted))
     # A matched prefix must end at a clause boundary.
     cleaned = without_preface(text) if len(text) <= 6000 else text
+    if len(cleaned) <= 6000 and not prohibited and not READ_ONLY.search(unquoted):
+        cleaned = _bind_named_clauses(p, cleaned)
     result = _scoped_request(p, cleaned, aliases, history, selected)
+    # Binding can use the full request, but a rejected quotation must not
+    # introduce a second entity when the user limits the answer to a field.
+    if prohibited and QUOTES.search(cleaned):
+        from .contracts import STAT
+
+        focus = list(clauses(cleaned))
+        if (
+            len(focus) > 1
+            and re.match(r"^(?:请)?(?:只|仅)(?:报|查|给|列出|告诉)", focus[-1])
+            and ENEMY.search(focus[-1])
+            and STAT.search(focus[-1])
+            and not QUOTES.search(focus[-1])
+        ):
+            result = _resolve(p, focus[-1], aliases)
+            result["positiveText"] = focus[-1]
     if cleaned != text:
         result["withoutIntro"] = cleaned
         result.setdefault("positiveText", cleaned)
@@ -801,6 +1001,11 @@ def _understand(p, text, aliases=(), history=(), selected=None):
         ):
             continue
         if words in (
+            "不分先后",
+            "先后不限",
+            "顺序不限",
+            "按任意顺序",
+            "in any order",
             "先",
             "请",
             "帮我",
@@ -967,3 +1172,20 @@ def _understand(p, text, aliases=(), history=(), selected=None):
     if len(refs) == 1:
         base["subject"] = brief(p, next(iter(refs.values())))
     return base
+
+
+def event_capabilities(p, ref):
+    """Infer evidence available at the selected record without authorizing edits."""
+    e = p.event(ref["mapId"], ref["eventId"])
+    operations = {
+        cmd.get("code") for page in e.get("pages", []) for cmd in page.get("list", [])
+    }
+    return {
+        name
+        for name, codes in (
+            ("dialogue", {101, 401}),
+            ("transfer", {201}),
+            ("choice", {102}),
+        )
+        if codes & operations
+    }

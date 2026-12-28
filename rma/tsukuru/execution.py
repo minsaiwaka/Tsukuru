@@ -6,12 +6,12 @@ The plan only references server-derived rows. No model-provided executable
 arguments, external actions or file writes are admitted into a batch.
 """
 
+import re
 from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum
-import re
 
-from .contracts import goals_for, contains
+from .contracts import contains, goals_for
 from .orchestration import restricted
 from .semantics import QUOTES
 from .store import check, dump, sha
@@ -116,6 +116,8 @@ def resolve_parts(p, j, parts, aliases):
     current = j.get("activeText", j["text"])
     mask = QUOTES.sub(lambda m: " " * len(m[0]), current)
     work = list(j.get("work", []))
+    from .semantics import bound_reference
+
     for item in parts:
         source = item["source"].strip()
         check(
@@ -150,17 +152,18 @@ def resolve_parts(p, j, parts, aliases):
                 if r not in work:
                     work.append(r)
             continue
-        ref = parsed.get("subject")
+        ref = bound_reference(parsed, j.get("understanding", {}), mask, source)
         check(
-            ref and not parsed.get("followUp") and not parsed.get("partial"),
+            ref,
             "需要唯一的工程事件。",
         )
         args = dict(mapId=ref["mapId"], eventId=ref["eventId"])
         name = EVIDENCE[intent]
         if intent == "inspect":
-            event = p.event(ref["mapId"], ref["eventId"])
+            from .understand import event_capabilities
+
             # A landing cannot be established from a summary alone.
-            if any(c["code"] == 201 for pg in event["pages"] for c in pg["list"]):
+            if "transfer" in event_capabilities(p, ref):
                 intent = "transfer"
         row = dict(tool=name, args=args, verify=False)
         if intent == "transfer":
@@ -256,9 +259,20 @@ def eligible(j):
         )
     ):
         return False
-    if CONDITIONAL.search(QUOTES.sub(" ", j.get("activeText", j["text"]))):
-        return False
     edits = [r for r in j["work"] if r["tool"] in EDITORS]
+    if CONDITIONAL.search(QUOTES.sub(" ", j.get("activeText", j["text"]))):
+        # Only the exact single-field patch bound by the predicate parser.
+        rule = request.get("condition") or {}
+        if not (
+            rule.get("apply")
+            and not j.get("steered")
+            and len(j["work"]) == len(edits) == 1
+            and edits[0]["tool"] == "draft_foe"
+            and edits[0]["args"].get("enemyId") == rule["id"]
+            and edits[0].get("changes")
+            == [dict(field=rule["field"], before=rule["current"], after=rule["target"])]
+        ):
+            return False
     return (
         0 < len(edits) <= 12
         and len(j["work"]) <= 12
@@ -363,6 +377,7 @@ async def stage_plan(turn, token):
     check(not j["steering"] and len(j["log"]) == turn.base, "本轮已变化，请重新核对。")
     prior = turn.p
     old_goals = j["goals"]
+    prior_reads = {key: deepcopy(j.get(key)) for key in ("observations", "evidence")}
     try:
         await turn.dispatch("set_goals", dict(goals=deepcopy(goals_for(j["work"]))))
         applied = []
@@ -393,11 +408,14 @@ async def stage_plan(turn, token):
     except BaseException:
         turn.p = prior
         j["goals"] = old_goals
+        for key, items in prior_reads.items():
+            if items is not None:
+                j[key] = items
         del j["log"][turn.base :]
         raise
 
 
-def recovery(p, j, name, error, args=None):
+def recovery(p, j, name, error, args=None, *, cause=None):
     """Give typed, bounded routes back to the outstanding work."""
     state = agenda(p, j)
     if state.phase == Phase.CLARIFY:
@@ -412,15 +430,18 @@ def recovery(p, j, name, error, args=None):
         action = "resume_missing_only"
     else:
         action = "check_arguments"
-    signature = sha(dump([name, args or {}, error[:220], p.rev]))
+    from json import dumps
+
+    signature = sha(dumps([name, args or {}, error[:220], p.rev], sort_keys=True))
     attempts = j.setdefault("failedAttempts", {})
     attempts[signature] = attempts.get(signature, 0) + 1
-    if re.search(
-        "未获授权|未获试玩授权|不允许|只读|权限|需要单独授权|额外操作未获|修改范围超出",
-        error,
+    from .safety import ScopeDenied, ToolUnavailable
+
+    if isinstance(cause, (ScopeDenied, PermissionError)) or (
+        j.get("readOnly") and restricted(name)
     ):
         action = "stop_unauthorized"
-    elif re.search(r"未启用|未知或未授权工具|不存在的工具|unknown tool", error, re.I):
+    elif isinstance(cause, ToolUnavailable):
         action = (
             "list_capabilities"
             if attempts[signature] == 1

@@ -1,11 +1,32 @@
 """Ground visual requests in project evidence. Never grant edit permissions."""
 
 import re
-from .semantics import words, POINT
+
+from .semantics import POINT, words
 
 # Retrieval cues, production guidance and an inspection path share one topic.
 # Numeric observations are separated from judgements that need a rendered view.
 TOPICS = {
+    "depth": (
+        "2.5d 2d仿3d 伪3d 仿3d 假3d 2d转3d 纸片人 斜45度 斜俯视 等距投影 高低差 轴测 isometric axonometric pseudo-3d diorama",
+        "先画地面网格和人物脚点，再给墙、台阶、桥面标高度。菱形格宽 W、高 H 时，格坐标 (i,j) 的屏幕偏移为 ((i−j)W/2, (i+j)H/2−高度像素)。2∶1 是常见像素近似。区分地面深度与离地高度，跳起时按脚下投影排序。桥上、桥下需分层通行和遮挡。MV/MZ 的矩形通行网格不会随贴图自动旋转。",
+        "Separate ground depth from elevation. Project a diamond grid at ((i−j)W/2, (i+j)H/2−height). Sort by the ground anchor during jumps. Split bridge decks and underpasses. MV/MZ collision stays on its rectangular grid.",
+    ),
+    "scroll": (
+        "视差 分层滚动 背景滚动 远景滑动 镜头移动 无限卷轴 跟镜 滚屏 错层 parallax scrolling scroll",
+        "以相机位移为基准。镜头右移 96 px，远景按 0.25 倍左移 24 px，碰撞地面与物件底座按 1 倍左移 96 px，近景可按 1.25 倍左移 120 px。只对最终屏幕位置取整，勿逐帧舍弃小数。检查反向慢移、边界露白、平铺接缝和缩放。多速滚动需确认工程支持。",
+        "For a 96 px pan right, shift distant art 24 px left, grounded geometry 96 px and optional foreground 120 px. Use absolute offsets, round only at display, then test reversal, wrap seams, zoom and camera limits. Check engine support.",
+    ),
+    "relief": (
+        "法线 法向图 凹凸 高光贴图 逐像素光照 动态光照 材质光照 浮雕 normalmap normals specular bump",
+        "底色保留材质固有色。用一盏移动点光从四边扫过，检验法线的绿色通道方向和接缝。高光强度按材质分区。遮光轮廓负责投影，法线只改变受光。先核实渲染插件支持，无动态光照时改用分档高光和独立接触影。",
+        "Keep albedo unlit. Sweep a point light from four sides to check normal Y orientation and seams. Mask specular by material. Normals change shading, occluders cast shadows. Without shader support, use painted highlights and separate contact shadows.",
+    ),
+    "turntable": (
+        "八方向 多方向 转面 预渲染 序列帧 纸片旋转 假旋转 八向 billboard prerender turntable",
+        "固定正交相机、缩放与地面支点，在相同动作相位采样各方向。按全方向最大轮廓统一裁框，绘制转角遮住的背面。方向切换保持步态相位，检查武器左右手、切换临界角和脚影。额外方向需有对应播放逻辑。",
+        "Lock orthographic scale, ground pivot and gait phase across views. Crop all directions to common bounds. Draw hidden surfaces, preserve handedness, check angle thresholds and foot shadows. Extra directions need playback support.",
+    ),
     "layers": (
         "图层 分层 遮挡 树冠 屋檐 前景 后景 远景 穿帮 叠图 视差 遮住 挡住 层级 layer parallax occlusion レイヤー 레이어",
         "先分远景、可走地面、物件根部、遮挡前景、天气与界面。树干落脚格管碰撞，树冠单独验角色从前后经过。图块层号、星标、事件优先级与通行分别核对，别靠挪碰撞修遮挡。",
@@ -61,23 +82,34 @@ TOPICS = {
 
 def topics(text):
     q = words(text)
+    q = re.sub(r"normal maps?", "normalmap", q)
     ranks = {}
     for name, (keys, *_) in TOPICS.items():
         matches = [
             k
             for k in keys.split()
-            if (re.search(r"\b" + k + r"s?\b", q) if k.isascii() else k in q)
+            if (
+                re.search(r"(?<![a-z0-9])" + re.escape(k) + r"s?(?![a-z0-9])", q)
+                if k.isascii()
+                else k in q
+            )
         ]
         if matches:
             ranks[name] = sum(len(k) for k in matches)
     return sorted(ranks, key=ranks.get, reverse=True)[:4]
 
 
-SCENE = {"layers", "light", "terrain", "scene"}
+SCENE = {"layers", "light", "terrain", "scene", "depth", "scroll", "relief"}
 
 
 def guidance(p, keys, en=False):
     notes = [TOPICS[k][2 if en else 1] for k in keys]
+    if "depth" in keys and set(keys) & {"walk", "motion", "turntable"}:
+        notes.append(
+            "Compare support-foot drift in world space at each angle before camera motion."
+            if en
+            else "先关镜头跟随，在同一地面格核对各方向支撑脚的位置。开启跟随后再看脚底漂移和换向跳帧。"
+        )
     if "light" in keys and "scene" in keys:
         notes.append(
             "Inside, check both door jambs one tile apart. Keep contact shade under the feet as the cast shadow turns away from the lamp."
@@ -113,7 +145,7 @@ def guidance(p, keys, en=False):
                 + (
                     "Centre idle. ! removes vertical shift."
                     if en
-                    else "中帧站立，! 取消默认上移。帧尺寸按原图切分。"
+                    else "中帧站立。文件名前缀 ! 取消图像默认上移，它与脚底水平滑动无关。帧尺寸按原图切分。"
                 )
             )
     return notes
@@ -143,7 +175,7 @@ def inspections(p, data, text):
                                 verify=False,
                             )
                         )
-    if "walk" in keys or "motion" in keys:
+    if {"walk", "motion", "turntable"}.intersection(keys):
         q = words(text)
         names = [
             s

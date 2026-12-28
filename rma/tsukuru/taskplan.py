@@ -5,28 +5,30 @@ in openai-agents-python (MIT). See THIRD_PARTY_NOTICES.md.
 """
 
 import re
-from .understand import dialogue_blocks, fold
-from .semantics import (
-    QUOTES,
-    EDIT,
-    REPLACEMENT,
-    PREFIX_LITERAL,
-    POINT,
-    CLASS,
-    ENEMY,
-    level_list,
-    reference_ids,
-)
-from .store import check
+
 from .contracts import (
     QUESTION,
     STAT,
     Unresolved,
+    branch,
     enemy_contract,
-    transfer_contract,
     matching_edit,
+    transfer_contract,
 )
 from .review import goal_met
+from .semantics import (
+    CLASS,
+    EDIT,
+    ENEMY,
+    POINT,
+    PREFIX_LITERAL,
+    QUOTES,
+    REPLACEMENT,
+    level_list,
+    reference_ids,
+)
+from .store import check
+from .understand import dialogue_blocks, fold
 
 VERIFY = re.compile(
     r"验收|确认.*(?:无误|正常|问题|通过)|验证|\b(?:verify|validate)\b", re.I
@@ -36,11 +38,14 @@ REVISIT = re.compile(
     re.I,
 )
 WRITE = re.compile(
-    r"新增|创建|新建|加一个|放一个|添加|插入|删除|重做|优化|修好|修复|修正|调高|调低|提高|降低|增加|减少|增至|调整|生成|制作|设计|放置|写入|设置|改|换|编辑|替换|补上|做个|做一|安排|\b(?:add|create|modify|change|set|raise|reduce|move|repair|make|fix|write|design|edit|build|update|replace|place|remove|generate|draft|rewrite)\b",
+    # A naming constraint can require a verbatim role name. Only an explicit
+    # production verb authorizes making the quest draft.
+    r"^(?:请|先|帮我|给我|\s)*做(?:跨|多|[两二三四五六七八九十\d]+)?(?:地图|图)?(?:支线|任务线)(?:任务)?草稿|"
+    r"新增|创建|新建|建一(?:条|个|段)|设为|设成|设到|设定为|上浮|下浮|上调|下调|修到|修至|加一个|放一个|添加|插入|删除|重做|优化|修好|修复|修正|调高|调低|提高|降低|增加|减少|增至|调整|生成|制作|设计|放置|写入|设置|改|换|编辑|替换|补上|做个|做一|安排|\b(?:add|create|modify|change|set|raise|reduce|move|repair|make|fix|write|design|edit|build|update|replace|place|remove|generate|draft|rewrite)\b",
     re.I,
 )
 QUERY = re.compile(
-    r"^(?:请|帮我|先|给我|麻烦|能否|能不能|可否|你|帮忙|我想知道|\s)*(?:看看|看下|查|检查|核对|验证|验收|对比|比较|搜索|统计|解释|分析|告诉|列出|找出|找一下|有没有|怎么|如何|为什么|哪些|能不能|能否)|怎么走|怎么去|说什么|在哪|吗[?？。 ]*$|[?？]$|^(?:what|why|how|which|show|check|verify|compare|inspect|find|where|list|explain|analy[sz]e)\b",
+    r"^(?:请|帮我|先|给我|麻烦|能否|能不能|可否|你|帮忙|我想知道|我需要|\s)*(?:看看|看下|查|检查|核查|核对|核实|验证|验收|对比|比较|搜索|统计|解释|分析|告诉|列出|找出|找一下|有没有|怎么|如何|为什么|哪些|能不能|能否)|怎么走|怎么去|说什么|在哪|吗[?？。 ]*$|[?？]$|^(?:what|why|how|which|show|check|verify|compare|inspect|find|where|list|explain|analy[sz]e)\b",
     re.I,
 )
 
@@ -75,9 +80,9 @@ def replacement(p, ref, text):
         # Direct speech binds only to an explicitly named, unique subject.
         speaker = re.escape(ref.get("name", ""))
         literal = re.fullmatch(
-            r"(?:请|帮我|麻烦)*让\s*"
+            r"(?:请|帮我|麻烦)*(?:(?:换|改)(?:个|一下)?(?:口吻|语气|说法)[，,。 ]*)?让\s*"
             + speaker
-            + r'\s*(?:改口)?(?:说|讲|回答|回复)\s*[:：]?\s*[「“"『]([^”」"』]+)[”」"』](?:这句话)?(?:[，, ]*只(?:动|改)对白)?[。 ]*',
+            + r'\s*(?:改口)?(?:说|讲|回答|回复)\s*[:：]?\s*[「“"『]([^”」"』]+)[”」"』](?:这句话)?(?:[，, ]*只(?:动|改)(?:对白|台词))?[。 ]*',
             text,
             re.I,
         )
@@ -166,7 +171,7 @@ def replacement(p, ref, text):
 
 def separate_reads(p, data, text):
     """Resolve distinct named clauses even with unbound conversational asides."""
-    from .understand import clauses, _resolve
+    from .understand import _resolve, clauses
 
     refs = data.get("matches", [])
     if (
@@ -203,14 +208,42 @@ def separate_reads(p, data, text):
 
 
 def plan(p, data, text):
+    """Apply scope to every return path, including creation and fallback."""
+    from .orchestration import restricted
+    from .safety import COMPATIBLE, within_exclusions
+
+    rows, readonly = _plan(p, data, text)
+    if set(data.get("preserveFields", ())) & COMPATIBLE.keys():
+        edits = [r for r in rows if restricted(r["tool"])]
+        if any(not within_exclusions(data, r["tool"], r["args"]) for r in edits) or (
+            not edits and not readonly
+        ):
+            data["unresolvedStep"] = "请确认允许修改的对象，当前操作与保留项冲突。"
+            return [], True
+    return rows, readonly
+
+
+def _plan(p, data, text):
     """Infer only unambiguous work. No tool call is derived from quoted text."""
     rows = []
     original_text = text
     text = data.get("positiveText", text)
     words = fold(QUOTES.sub(" ", text))
     verify = bool(VERIFY.search(words))
+    # A summary of existing data may use a creation verb without authorizing
+    # changes to the project. Keep the query scoped to its named subjects.
+    report_only = bool(
+        re.match(
+            r"^(?:请|帮我|给我|先)?(?:做|写|整理|出)一份.{0,20}(?:记录|报告|清单|汇总)",
+            words,
+        )
+        and not re.search(
+            r"修改|改[到成为]|设置|调到|新建|重设|写入|保存|删除|生成草稿", words
+        )
+    )
     readonly = (
         data.get("readOnly")
+        or report_only
         or bool(QUESTION.match(words))
         or bool(
             QUERY.search(words)
@@ -233,13 +266,34 @@ def plan(p, data, text):
         )
     ):
         readonly = True
+    if (
+        not WRITE.search(words)
+        and not data.get("createNpc")
+        and (
+            reference_ids(words)
+            and re.search("引用|统计|核对|确认|referenc", words)
+            or re.search("只报|只列|只需|原文|原话|仅列|只要结果", words)
+        )
+    ):
+        readonly = True
+    if (
+        not WRITE.search(words)
+        and not data.get("createNpc")
+        and re.search(
+            r"目标地图编号|原始坐标|图号|存在性|象限|掩码|阴影位|最短路|定位|几步|步数|最少走|只想知道|怎么触发",
+            words,
+        )
+    ):
+        readonly = True
     if data.get("unresolvedStep"):
         return [], True
     if data.get("prohibitChanges"):
         readonly = True
     if (
         data.get("ambiguous")
-        and re.search(r"列出|列一下|分别在哪|各自在哪|list\b", words)
+        and re.search(
+            r"列出|列一下|分别在哪|各自在哪|哪几张地图|给出所有|逐个列|list\b", words
+        )
         and not REPLACEMENT.search(text)
         and len(data.get("matches", [])) == data.get("matchCount")
         and data.get("matchCount", 0) <= 12
@@ -249,14 +303,23 @@ def plan(p, data, text):
             r"(?:改成|改为|新增|删除|修改|替换|编辑|移到|调到|换成)", words
         ):
             data.update(readOnly=True, candidateList=True)
-            return [
+            candidates = [
                 dict(
                     tool="inspect_map",
                     args=dict(mapId=v["mapId"], eventId=v["eventId"]),
                     verify=False,
                 )
                 for v in refs
-            ], True
+            ]
+            if STAT.search(words):
+                ids = {int(a or b) for a, b in ENEMY.findall(words) if len(a or b) <= 8}
+                candidates.extend(
+                    dict(
+                        tool="database", args=dict(table="Enemies", id=i), verify=False
+                    )
+                    for i in sorted(ids)[:12]
+                )
+            return candidates, True
     if (
         readonly
         and data.get("ambiguous")
@@ -266,6 +329,7 @@ def plan(p, data, text):
         separate_reads(p, data, text)
     if (
         not p.legacy
+        and set(data.get("preserveFields", [])) <= {"preserveLanding"}
         and "quest" in data["intents"]
         and not readonly
         and not data.get("missingMaps")
@@ -415,34 +479,36 @@ def plan(p, data, text):
                     data["quotedReadTarget"] = key
                     enemies = [key]
     if enemies and STAT.search(words) and not battle_args(words):
-        # A complete if/else instruction with matching threshold and value
-        # has the same postcondition as a floor or ceiling.
-        cond = re.fullmatch(
-            r"(?:请)?(?:先)?(?:看|查|核实)?\s*(敌人\s*\d+)\s*的?\s*([a-z一-龥]{1,5})\s*,?\s*(?:若|如果)(不足|低于|超过|高于)\s*(\d+)\s*就(?:调到|改成|改为|设为)\s*\4\s*,(?:足够|否则|其他情况)(?:则|就)?(?:别动|不改|保持不变|不要改)[。.]?",
-            words,
-        )
-        if (
-            cond
-            and not data.get("prohibitChanges")
-            and text == data.get("withoutIntro", original_text)
-            and STAT.fullmatch(cond[2])
-            and not re.search("只读|不要执行|仅查询|假设", words)
+        condition = None
+        if not data.get("prohibitChanges") and text == data.get(
+            "withoutIntro", original_text
         ):
-            words = (
-                cond[1]
-                + "的"
-                + cond[2]
-                + ("至少为" if cond[3] in ("不足", "低于") else "至多为")
-                + cond[4]
-            )
-            data["readOnly"] = readonly = False
+            condition = branch(p, words)
+        if condition:
+            data["condition"] = condition
+            readonly = data["readOnly"] = not condition["apply"]
+            if not readonly:
+                words = f"敌人{condition['id']} {condition['field'].lower()}={condition['target']}"
         elif re.search(
-            r"(?:若|假如|如果|否则|才(?:调|改|设)|\bif\b)", words
+            r"(?:若|假如|如果|只有|否则|才(?:调|改|设)|\bif\b)", words
         ) and WRITE.search(words):
             # An unresolved predicate cannot authorize an unconditional patch.
             readonly = True
         try:
-            contract = None if readonly else enemy_contract(p, words)
+            # Do not take a separate transfer's coordinates as an attribute value.
+            stat_text = words
+            battle_steps = [
+                s
+                for s in data.get("steps", [])
+                if s["intents"] == ["battle"] and not s.get("ref")
+            ]
+            if not condition and len(battle_steps) == 1 and not readonly:
+                section = fold(QUOTES.sub(" ", battle_steps[0]["text"]))
+                if ENEMY.findall(section) == ENEMY.findall(words) and STAT.findall(
+                    section
+                ) == STAT.findall(words):
+                    stat_text = section
+            contract = None if readonly else enemy_contract(p, stat_text)
         except Unresolved as exc:
             data["unresolvedStep"] = str(exc)
             if re.search("点数|百分比|增减|具体数值", str(exc)):
@@ -480,9 +546,26 @@ def plan(p, data, text):
 
     for step in units(data, text):
         ref = step.get("ref")
-        kinds = step["intents"]
+        kinds = list(step["intents"])
         raw = step["text"]
         q = fold(QUOTES.sub(" ", step.get("shared", raw)))
+        if readonly and ref and not data.get("quest"):
+            from .understand import event_capabilities
+
+            caps = event_capabilities(p, ref)
+            if (
+                "transfer" in caps
+                and "传送" in q
+                and re.search("目标|落点|能否到达", q)
+                and not re.search("步|走|路线|路径|距离", q)
+            ):
+                kinds = [v for v in kinds if v != "route"]
+            if (
+                "transfer" not in caps
+                and re.search("最少.*步|最短.*步|几步|多少步", q)
+                and "route" not in kinds
+            ):
+                kinds.append("route")
         dest = None
         if "transfer" in kinds:
             try:
@@ -503,6 +586,22 @@ def plan(p, data, text):
                 return [], True
         if ref:
             args = dict(mapId=ref["mapId"], eventId=ref["eventId"])
+            if readonly and not verify and not WRITE.search(q):
+                from .understand import event_capabilities
+
+                capabilities = event_capabilities(p, ref)
+                # A transfer-only event has no speech. A lookup about its
+                # destination needs the landing check even for an unknown verb.
+                if (
+                    "transfer" in capabilities
+                    and not {"dialogue", "route"}.intersection(kinds)
+                    and not REVISIT.search(q)
+                ):
+                    kinds = [*kinds, "transfer"]
+                if not {"transfer", "dialogue", "route"}.intersection(
+                    kinds
+                ) and not REVISIT.search(q):
+                    add("inspect_map", args, verify=False)
             edit = None if readonly else replacement(p, ref, raw)
             if edit:
                 add("revise_dialogue", edit)
@@ -586,7 +685,9 @@ def plan(p, data, text):
                 add("review_events", dict(mapId=mid), verify=verify)
     from .art_direction import inspections
 
-    if "forge" not in data["intents"] and not data.get("matches"):
+    if "forge" not in data["intents"] and (
+        not data.get("matches") or readonly and "阴影" in words and POINT.search(words)
+    ):
         visual = inspections(p, data, text)
         for r in visual:
             if not any((t["tool"], t["args"]) == (r["tool"], r["args"]) for t in rows):
@@ -617,6 +718,22 @@ def plan(p, data, text):
         and not WRITE.search(words)
     ):
         readonly = True
+    if (
+        rows
+        and not WRITE.search(words)
+        and not data.get("createNpc")
+        and all(
+            r["tool"]
+            in {"inspect_map", "route_trials", "references", "database", "inspect_cell"}
+            for r in rows
+        )
+        and not any(r.get("goal") for r in rows)
+        and re.search(
+            r"原文|原话|台词|对白|坐标|触发|定位|落点|步数|几步|几格|图号|引用|存在性|原始|最短|查询",
+            words,
+        )
+    ):
+        readonly = True
     if readonly:
         rows = [
             r
@@ -625,6 +742,20 @@ def plan(p, data, text):
         ]
     if data.get("statOnly") and not any(r["tool"] == "draft_foe" for r in rows):
         readonly = True
+    if readonly and len(rows) > 1:
+        # Keep source order in a report. Edits still follow their dependencies.
+        positions = {}
+        for step in data.get("steps", []):
+            ref = step.get("ref")
+            if ref:
+                positions[target(ref)] = text.find(step["text"])
+        hit = ENEMY.search(text)
+        rows.sort(
+            key=lambda row: positions.get(
+                target(row["args"]),
+                hit.start() if hit and row["tool"] == "database" else len(text),
+            )
+        )
     return rows, readonly
 
 

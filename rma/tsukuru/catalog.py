@@ -11,9 +11,9 @@ from .design import PARAMS, balance
 from .events import explore
 from .review import experience, references
 from .routes import inspect
-from .transfers import review_transfers
 from .store import ROOT, check, child
 from .tools import analyze, definition, definitions, pos, uint
+from .transfers import review_transfers
 
 
 @lru_cache
@@ -184,6 +184,15 @@ def editing(name):
 
 def registry(p, session=False, live=False):
     defs = resource("resources/tools.json") + NEW + definitions(p.info())
+    defs = [
+        dict(
+            r,
+            description="检索内置世界观、2D 与 2.5D 美术设计参考及 MV/MZ 技术资料。按 query 检索，或按 file 与 line 阅读。",
+        )
+        if r["name"] == "knowledge"
+        else r
+        for r in defs
+    ]
     if session:
         from .execution import resolve_schema
 
@@ -272,7 +281,7 @@ def assets(p, name, a):
     if name == "sprites":
         issues = []
         rows = []
-        from .sprite_forge import sheet_image, report
+        from .sprite_forge import report, sheet_image
 
         if "character" in a:
             from .sprite_forge import motion_report
@@ -395,7 +404,7 @@ def tool(p, name, a):
     if editing(name):
         return p.stage(name, a)
     if name == "sprite_report":
-        from .sprite_forge import sheet_image, report
+        from .sprite_forge import report, sheet_image
 
         sprite = a["character"]
         check(sprite.lstrip("!").startswith("$"), "请指定单人行走图。")
@@ -483,9 +492,12 @@ def tool(p, name, a):
             )
         return rows[a["topic"]]
     if name == "knowledge":
-        docs = resource("vendor/references.json")
+        from .design_library import references as guides
+
+        docs = {**dict(guides()), **resource("vendor/references.json")}
         if a.get("file"):
             i = max(0, a.get("line", 1) - 1)
+            check(a["file"] in docs, "未找到资料。")
             return dict(text="\n".join(docs[a["file"]].splitlines()[i : i + 45]))
         q = a.get("query", "").casefold()
         return dict(

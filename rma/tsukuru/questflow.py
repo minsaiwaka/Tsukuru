@@ -5,17 +5,18 @@ The verifier follows active pages and route search, never the compiler's list
 of generated commands. The contract survives a checkpoint and draft replay.
 """
 
-from copy import deepcopy
 import re
-from .semantics import words, reference_ids, QUOTES
+from copy import deepcopy
+
+from . import quest_rules
 from .editing import cmd, page, place, say
 from .events import execute, state_for
 from .project import active
 from .review import references
-from .routes import Grid, route, locate
+from .routes import Grid, locate, route
+from .semantics import QUOTES, reference_ids, words
 from .store import check
 from .tools import definition
-from . import quest_rules
 
 
 def extend_schema(original):
@@ -346,7 +347,7 @@ def brief(text):
     """Derive objective slots before tool selection. Only explicit values bind."""
     q = words(text)
     if not re.search(
-        r"(?:做|生成|建立|制作|创建|添加|新建|设计|编写|搭建|草稿|create|make|build|draft)",
+        r"(?:做|生成|建(?:立|一条|个|一段)|制作|创建|添加|新建|设计|编写|搭建|草稿|create|make|build|draft)",
         q,
     ):
         return
@@ -357,6 +358,24 @@ def brief(text):
             q,
         )
     ]
+    # A client may describe an ending first. Only move it to the end
+    # when an explicit pick-up point and an intervening visit confirm it.
+    if len(coords) >= 3:
+        spans = list(
+            re.finditer(
+                r"(?:地图|map|(?<![a-z])m)\s*#?\s*\d{1,4}\s*(?:的|坐标|at)?\s*\(\s*-?\d{1,6}\s*,\s*-?\d{1,6}\s*\)",
+                q,
+            )
+        )
+        if len(spans) == len(coords):
+            end = q[spans[0].end() : spans[1].start()]
+            start = q[spans[1].end() : spans[2].start()]
+            if (
+                re.search(r"选项|选择|选一|让人选|分支|结局", end)
+                and re.search(r"接取|接单|领取委托|接任务|接下任务|接委托", start)
+                and re.search(r"先|再|经|之后|然后|中途", start)
+            ):
+                coords = coords[1:] + coords[:1]
     if len(coords) < 2 or re.search(r"战斗|敌群|battle", q):
         return
     variables = [n for kind, n in reference_ids(q) if kind == "variable"]
@@ -380,12 +399,28 @@ def brief(text):
             r"(?:选项|选择|分支|结局)(?:按顺序|依次|分别)?(?:是|为|[：:])\s*([^。；，\n]{1,160}、[^。；，\n]{1,160})",
             QUOTES.sub(" ", text),
         )
+    if not groups and re.search(r"分支|选项|结局|选择|选一", q):
+        groups = re.findall(
+            r"(?:按顺序|依次)(?:是|为|[：:])\s*([^。；，\n]{1,160}、[^。；，\n]{1,160})",
+            QUOTES.sub(" ", text),
+        )
+    if not groups and limits.get("gold"):
+        # An unquoted list directly following a choice verb can bind only
+        # when every caption corresponds to a distinct reward slot.
+        options = re.findall(
+            r"(?:选择|让人选|(?:三个|两个|多个)?选项|决定)\s*([^、；，。,：:\d\n]{1,32}(?:、[^、；，。,：:\d\n]{1,32}){1,5})(?=[，,；。]|$)",
+            QUOTES.sub(" ", text),
+        )
+        groups = [v for v in options if len(v.split("、")) == len(limits["gold"])]
     if len(groups) == 1:
         labels = [v.strip() for v in re.split("[、,，]", groups[0])]
         if 2 <= len(labels) <= 6 and all(labels) and len(set(labels)) == len(labels):
             limits["labels"] = labels
     limits["keepLinks"] = bool(
-        re.search(r"(?:保留|沿用|不动|不改).{0,8}(?:传送|连接)|keep.{0,15}transfers", q)
+        re.search(
+            r"(?:保留|沿用|不动|不改).{0,8}(?:传送|连接)|传送(?:连接)?(?:不改|不能动|不动|保持不变)|keep.{0,15}transfers",
+            q,
+        )
     )
     return limits
 

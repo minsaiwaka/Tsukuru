@@ -43,11 +43,11 @@ QComboBox QAbstractItemView {color:#262626;background:white;outline:none;selecti
 QLineEdit:focus,QComboBox:focus,QPlainTextEdit:focus {border-color:#bdbdbd}
 QPlainTextEdit#prompt {font-size:16px;background:transparent;border:0;padding:0;color:#242424}
 QScrollArea#stream,QTextBrowser#report,QListWidget#list {border:none;background:transparent;padding:0}
-QWidget#questionBubble {background:#e8f3ff;border-radius:18px}
+QWidget#questionBubble {background:#eaf3ff;border-radius:17px}
 QTextEdit#messageText,QTextEdit#stepDetail {background:transparent;color:#202328;font:15px "Microsoft YaHei UI","Segoe UI";padding:0;border:0}
 QPlainTextEdit#prompt {font:15px "Microsoft YaHei UI","Segoe UI"}
 QWidget#questionBubble QTextEdit {color:#183757}
-QLabel#chatMeta,QPushButton#activity,QTextEdit#stepDetail {color:#72777c;font:13px "Microsoft YaHei UI","Segoe UI"}
+QLabel#chatMeta,QPushButton#activity,QTextEdit#stepDetail {color:#666e78;font:13px "Microsoft YaHei UI","Segoe UI"}
 QWidget#stepPanel {border-left:1px solid #e4e6e8;margin-left:8px}
 QPushButton#activity,QPushButton#copyReply {padding:3px 1px;background:transparent;text-align:left}
 QPushButton#activity:hover {color:#292d31}
@@ -70,6 +70,14 @@ QMenu::separator {height:1px;background:#eee;margin:5px}
 QToolTip {background:#262626;color:white;border:0;padding:5px}
 QScrollBar:vertical {background:transparent;width:8px}
 QScrollBar::handle:vertical {background:#d7d7d7;border-radius:4px;min-height:26px}
+QScrollBar::handle:vertical:hover {background:#acb6c3}
+QTextBrowser#lorePreview {background:white;border:1px solid #e2e7ee;border-radius:12px;padding:16px;color:#242f3d}
+QListWidget#loreResults {background:#f8f9fb;border:1px solid #e7ebf0;border-radius:12px;padding:5px}
+QListWidget#loreResults::item {padding:9px 11px;border-radius:7px}
+QListWidget#loreResults::item:hover {background:#eff2f6}
+QListWidget#loreResults::item:selected {background:#e3efff;color:#1f497e}
+QLineEdit:focus,QTextBrowser#lorePreview:focus,QListWidget#loreResults:focus {border-color:#88a8d4}
+QPushButton#activity:focus,QPushButton#copyReply:focus {color:#245c9a}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
 QHeaderView::section {padding:6px;background:#f6f6f6;border:0}
 QWidget#shade {background:rgba(0,0,0,44)}

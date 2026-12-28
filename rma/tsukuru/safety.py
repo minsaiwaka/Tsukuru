@@ -2,7 +2,20 @@
 
 import os
 import re
-from .store import check
+
+
+class ScopeDenied(ValueError):
+    """A change of parameters cannot grant additional permissions."""
+
+
+class ToolUnavailable(ValueError):
+    """A missing capability may have a safe alternative."""
+
+
+def authorize(permitted, message):
+    if not permitted:
+        raise ScopeDenied(message)
+
 
 _MASK = "[redacted]"
 # Apply this before provider-specific serialization and after JSON escaping in tool text.
@@ -75,9 +88,41 @@ def paused_report(job):
     return public_report(report, job.get("root") or "")
 
 
+# Closed sets for a local exclusion. Unknown tools cannot acquire permission
+# just because one unrelated entity was exempted from an instruction.
+COMPATIBLE = {
+    "maps": {"draft_foe"},
+    "dialogue": {"draft_foe", "revise_event"},
+    "actors": {"draft_foe", "revise_event"},
+    "equipment": {"draft_foe", "revise_event", "revise_dialogue"},
+    "otherMaps": {"revise_dialogue", "revise_event"},
+}
+
+
+def within_exclusions(intent, name, args):
+    for scope in set(intent.get("preserveFields", ())) & COMPATIBLE.keys():
+        if (
+            scope == "otherMaps"
+            and name == "draft_foe"
+            and any(
+                "battle" in step.get("intents", ()) and not step.get("ref")
+                for step in intent.get("steps", ())
+            )
+        ):
+            # This independent database step cannot edit a map. The job
+            # still restricts it to the bound enemy and authorized fields.
+            continue
+        if name not in COMPATIBLE[scope]:
+            return False
+        if scope == "otherMaps" and intent.get("mapIds") != [args.get("mapId")]:
+            return False
+    return True
+
+
 def assert_scope(j, name, args):
     """Restrict additional writes to authorized locations, including during a retry."""
     intent = j.get("understanding", {})
+    authorize(within_exclusions(intent, name, args), "操作与指定保留项冲突。")
     if j.get("assignment") or intent.get("quest"):
         return
     locations = set(intent.get("mapIds") or ())
@@ -85,7 +130,7 @@ def assert_scope(j, name, args):
         requested = [args, *(v for v in args.values() if isinstance(v, dict))]
         for item in requested:
             if "mapId" in item:
-                check(item["mapId"] in locations, "修改范围超出指定地图。")
+                authorize(item["mapId"] in locations, "修改范围超出指定地图。")
     # A bound work plan must not acquire new side effects from a tool result.
     allowed = {
         r["tool"]
@@ -93,4 +138,4 @@ def assert_scope(j, name, args):
         if r.get("goal") or r["tool"] in ("draft_event", "revise_dialogue")
     }
     if allowed:
-        check(name in allowed, "额外操作未获授权。")
+        authorize(name in allowed, "额外操作未获授权。")
