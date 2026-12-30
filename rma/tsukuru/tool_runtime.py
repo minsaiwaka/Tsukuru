@@ -56,11 +56,42 @@ async def invoke(turn, f, name):
             ):
                 auto_goals = goals_for(j["work"])
                 await turn.dispatch("set_goals", dict(goals=auto_goals))
+            if name == "draft_quest":
+                from .objectives import trace, identity
+
+                trace(
+                    j,
+                    "proposal",
+                    fingerprint=identity(a),
+                    fields=sorted(
+                        k
+                        for k in a
+                        if k
+                        in (
+                            "giver",
+                            "target",
+                            "variableId",
+                            "outcomes",
+                            "milestones",
+                            "contact",
+                            "offer",
+                            "reminder",
+                            "after",
+                        )
+                    ),
+                )
             recovered = complete_args(turn.p, j, name, a)
             if name == "draft_quest" and turn.api.get("qwenLocal"):
                 from .local_inference import bind_dialogues
 
                 recovered = bind_dialogues(turn, recovered)
+            if name == "draft_quest":
+                trace(
+                    j,
+                    "resolved",
+                    fingerprint=identity(recovered),
+                    changed=identity(a) != identity(recovered),
+                )
             added = sorted(recovered.keys() - a.keys())
             a = recovered
             result = await turn.read_with_retry(name, a)
@@ -102,6 +133,15 @@ async def invoke(turn, f, name):
         if name != "select_tools" or not j.get("readOnly"):
             j["failures"][name] = name + " · " + result["error"]
         j["recovery"] = recovery(turn.p, j, name, result["error"], a, cause=exc)
+        from .objectives import trace as record
+
+        record(
+            j,
+            "recovery",
+            kind=type(exc).__name__,
+            action=j["recovery"]["action"],
+            attempt=j["recovery"].get("attempt"),
+        )
         if j["recovery"]["action"] == "list_capabilities":
             permitted = [k for k in turn.defs if not (j["readOnly"] and restricted(k))]
             j["recovery"]["available"] = permitted
@@ -140,6 +180,16 @@ async def collect(turn, name, a, result, bound=None):
         result = dict(landing=detail, **result)
     if name == "verify" and result.get("newErrors") == [] and not r.get("error"):
         r["unchangedErrors"] = True
+    from .progress import failed, resolved, key
+    from .objectives import trace
+
+    if r.get("error"):
+        failed(j, name, a, r["reason"])
+    else:
+        resolved(j, name, a)
+    trace(
+        j, "observation", target=key(name, a), passed=r["passed"], revision=turn.p.rev
+    )
     ground(r, result)
     j["evidence"].append(r)
     if name in LOOKUPS:
@@ -320,7 +370,12 @@ async def advance(turn):
     call = j["pending"][0]
     f = call["function"]
     name = f["name"]
-    a, result = await invoke(turn, f, name)
+    from .progress import recheck_condition
+
+    if recheck_condition(turn):
+        a, result = {}, dict(error="工程读数已变化，旧计划已失效。")
+    else:
+        a, result = await invoke(turn, f, name)
     await record(turn, call, name, a, result)
     if blocked(turn, name, result):
         return turn.state()

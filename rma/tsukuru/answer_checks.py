@@ -355,6 +355,20 @@ def landing_checks(p, text, rows, goals):
             target = points[0]["target"]
             # Prefer coordinates adjacent to a transfer label. Other tasks
             # can also have coordinates (e.g. the interaction position).
+            # A transfer is often reported as (map, x, y). Validate the map
+            # and both coordinates together rather than comparing map to x.
+            triples = list(
+                re.finditer(
+                    r"[(（]\s*(\d+)\s*[,，]\s*(\d+)\s*[,，]\s*(\d+)\s*[)）]", text
+                )
+            )
+            if triples:
+                for triplet in triples:
+                    if list(map(int, triplet.groups())) != list(target):
+                        yield f"当前传送落点为 M{target[0]} ({target[1]}, {target[2]})。"
+                text = re.sub(
+                    r"[(（]\s*\d+\s*[,，]\s*\d+\s*[,，]\s*\d+\s*[)）]", " ", text
+                )
             positions = list(POINT.finditer(text))
             marked = [
                 m
@@ -420,10 +434,21 @@ def value_checks(p, text, rows, goals, prior=None):
         yield "请逐组核对职业、敌人、等级、场次和胜率，不得遗漏或重复。"
 
 
+def attribute_query(job):
+    from .semantics import QUOTES
+
+    query = job.get("activeText", job.get("text", ""))
+    if re.search(
+        "不执行|不要执行|不做修改|仅作引用|不要照做|举例", query
+    ) and STAT.search(words(QUOTES.sub(" ", query))):
+        return words(QUOTES.sub(" ", query).replace("仅作引用", ""))
+    return words(query)
+
+
 def attribute_summary(p, job, en):
     from .contracts import STAT_KEYS
 
-    query = words(job.get("activeText", job["text"]))
+    query = attribute_query(job)
     if re.search(
         r"再查|另|同时|是否|高吗|低吗|多吗|超过|如果|若|并且|落点|地图|路线|图层|指向|传送|原话|对白|台词|引用|开关|变量|描述|技能|特性|掉落|经验|奖励|变化|原话|翻译|格式|表格|json|explain|drop|skill|experience|reward",
         query,
@@ -460,7 +485,22 @@ def attribute_summary(p, job, en):
         if descending or ascending:
             order.sort(key=values.get, reverse=bool(descending))
         label = ("Enemy" if en else "敌人") + f" {foe['id']} · {foe['name']}"
-        result.append(label + "   " + " · ".join(f"{k} {values[k]}" for k in order))
+        line = label + "   " + " · ".join(f"{k} {values[k]}" for k in order)
+        if re.search(r"相差|差多少|差距|差值|差的绝对值|绝对差|difference", query):
+            if (
+                len(order) != 2
+                or len(rows) != 1
+                or re.search("百分|倍|比例|分别与|减去|相减|有符号", query)
+            ):
+                return
+            diff = abs(values[order[0]] - values[order[1]])
+            line += f" · {'Absolute difference' if en else '绝对差值'} {diff}"
+        elif re.search(
+            r"总和|之和|合计|平均|多少倍|比率|占比|百分|为何|为什么|原因|建议|解释|sum|average|ratio",
+            query,
+        ):
+            return
+        result.append(line)
     return "\n".join(result)
 
 
@@ -583,7 +623,7 @@ def validate_answer(p, job, answer, goals):
         from .contracts import STAT_KEYS
 
         values = evidence[0]["attributes"][0]["values"]
-        for attr in STAT.finditer(query):
+        for attr in STAT.finditer(attribute_query(job)):
             key = STAT_KEYS[PARAMS[attr[1].lower()]]
             if key in values and not re.search(rf"(?<!\d){values[key]}(?!\d)", text):
                 errors.append(f"请核对并报告当前 {key} 数值 {values[key]}。")

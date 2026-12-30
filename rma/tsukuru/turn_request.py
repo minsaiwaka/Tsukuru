@@ -29,12 +29,14 @@ def wire(turn):
         + j.get("activeText", j["text"])
     )
     current = agenda(turn.p, j)
+    turn.request_path = "full"
     art = topics(request)
     if turn.api.get("qwenLocal") and not turn.api["plain"]:
         from .local_inference import focused_request
 
         fast = focused_request(turn, current, art)
         if fast is not None:
+            turn.request_path = "focused"
             return fast
     if art:
         messages = [
@@ -231,6 +233,25 @@ def wire(turn):
         # The record is bound and has been read. A second task resolver
         # cannot infer a new instruction from the rejected quote.
         defs = {k: v for k, v in defs.items() if k != "resolve_task"}
+    # A failed lookup of a particular enemy has a known database key.
+    # Do not invite a cross-table guess about an actor with the same ID.
+    if (
+        turn.api.get("qwenLocal")
+        and j.get("readOnly")
+        and not j.get("assignment")
+        and not j.get("selected")
+        and len(j.get("work", [])) == 1
+    ):
+        row = j["work"][0]
+        if (
+            row["tool"] == "database"
+            and row["args"].get("table") == "Enemies"
+            and any(
+                e.get("error") and e["tool"] == "database" and e["args"] == row["args"]
+                for e in j.get("evidence", [])
+            )
+        ):
+            defs = {k: v for k, v in defs.items() if k in ("database", "select_tools")}
     if BATCH in defs and not current.token:
         defs = {k: v for k, v in defs.items() if k != BATCH}
     if not turn.api.get("local"):

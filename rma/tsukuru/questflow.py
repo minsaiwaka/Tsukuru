@@ -185,6 +185,22 @@ def verify_quest(p, a):
     """Bounded state-space check. Deny incomplete routes and unknown effects."""
     refs = bind(p, a)
     branches = endings(a)
+    if len(branches) > 1:
+        for branch in branches:
+            check(
+                not re.search(
+                    r"(请|再|重新|还要|需要你).{0,5}(?:选择|选一|挑选)|选哪个|怎么选|如何选择",
+                    branch["reply"],
+                ),
+                "选定结局后的对白仍在要求选择。",
+            )
+        check(
+            not re.search(
+                r"请.{0,8}(?:去找|帮我|前往|去一趟)|有件事.{0,6}(?:请|拜托|帮)|还没完成",
+                a["after"],
+            ),
+            "交付后对白仍在布置未完成的任务。",
+        )
     start = state_for(p, {})
     var = str(a["variableId"])
     walked = []
@@ -380,6 +396,18 @@ def brief(text):
         return
     variables = [n for kind, n in reference_ids(q) if kind == "variable"]
     limits = dict(places=coords)
+    # Link each explicitly named participant to its coordinate, even if
+    # the author described the ending first. Ambiguous names stay unbound.
+    roles = {}
+    for match in re.finditer(
+        r"(?:地图|map|(?<![a-z])m)\s*#?\s*(\d{1,4})\s*(?:的|坐标|at)?\s*\(\s*(-?\d{1,6})\s*,\s*(-?\d{1,6})\s*\)\s*(?:的|找|见|向)?([\u4e00-\u9fff]{1,12}?)(?=处|那里|领取|发任务|给任务|委托|接取|给出|确认|核实|报到|问话|传话|选择|提供|是起点|决定|接任务|发布|接单|交代|[,。;])",
+        q,
+    ):
+        k = tuple(map(int, match.groups()[:3]))
+        roles.setdefault(k, set()).add(match[4])
+    names = [roles.get((v["mapId"], v["x"], v["y"]), set()) for v in coords]
+    if all(len(s) == 1 for s in names):
+        limits["roleNames"] = [next(iter(s)) for s in names]
     if len(variables) == 1:
         limits["variableId"] = variables[0]
     prizes = re.findall(
@@ -412,13 +440,27 @@ def brief(text):
             QUOTES.sub(" ", text),
         )
         groups = [v for v in options if len(v.split("、")) == len(limits["gold"])]
+    if not groups and len(limits.get("gold", [])) >= 2:
+        pairs = re.findall(
+            r"(?:选(?:择)?|选项)([^，,。；;：:、\d]{1,30}?)(?:回[^，,。；;\d]{1,18}?处)?(?:领取|得|拿到|领|奖励|获得)\s*(\d{1,8})\s*(?:枚?金币|gold\b)",
+            QUOTES.sub(" ", text),
+        )
+        if [int(v) for _, v in pairs] == limits["gold"]:
+            # Distinguish a return to the named giver from a choice that
+            # itself contains a return verb. Don't strip arbitrary suffixes.
+            giver = limits.get("roleNames", [None])[0]
+            captions = [label.strip() for label, _ in pairs]
+            if giver:
+                suffix = r"(?:再)?回(?:到)?" + re.escape(giver) + r"(?:那里|处)?$"
+                captions = [re.sub(suffix, "", v) or v for v in captions]
+            groups = ["、".join(captions)]
     if len(groups) == 1:
         labels = [v.strip() for v in re.split("[、,，]", groups[0])]
         if 2 <= len(labels) <= 6 and all(labels) and len(set(labels)) == len(labels):
             limits["labels"] = labels
     limits["keepLinks"] = bool(
         re.search(
-            r"(?:保留|沿用|不动|不改).{0,8}(?:传送|连接)|传送(?:连接)?(?:不改|不能动|不动|保持不变)|keep.{0,15}transfers",
+            r"(?:保留|沿用|不动|不改).{0,8}(?:传送|连接)|传送(?:连接)?(?:不改|不能动|不能改|不动|别动|照旧|保持(?:原样|不变))|keep.{0,15}transfers",
             q,
         )
     )
@@ -447,7 +489,33 @@ def check_scope(p, a, checks, limits=None):
                 "支线进度变量与指定编号不一致。",
             )
         places = [{k: n[k] for k in ("mapId", "x", "y")} for n in nodes(a)]
-        check(places == limits["places"], "支线角色顺序、地图或坐标与指令不符。")
+        expected = limits["places"]
+        if places != expected:
+            i = next(
+                (i for i, (a1, b1) in enumerate(zip(places, expected)) if a1 != b1),
+                min(len(places), len(expected)),
+            )
+            if len(places) != len(expected):
+                repeated = any(v == places[-1] for v in places[1:-1])
+                raise ValueError(
+                    f"支线角色顺序不符。中间站应有 {len(expected) - 2} 个，收到 {len(places) - 2} 个。"
+                    + (
+                        "中间站包含了终点，请核对阶段。"
+                        if repeated
+                        else "请核对中间站。"
+                    )
+                )
+            raise ValueError(
+                f"支线角色顺序不符。第 {i + 1} 站应为 {expected[i]}，实际为 {places[i]}。"
+            )
+        if limits.get("roleNames"):
+            for i, (actor, expected_name) in enumerate(
+                zip(nodes(a), limits["roleNames"], strict=True)
+            ):
+                check(
+                    actor["name"] == expected_name,
+                    f"第 {i + 1} 处角色应为{expected_name}。",
+                )
         if limits.get("labels"):
             check(
                 [v.get("label") for v in endings(a)] == limits["labels"],

@@ -6,6 +6,13 @@
 
 [← Tsukuru](README.md)
 
+## 1.0.2
+
+- Improved task planning to reduce missed edits when changing dialogue, transfer destinations and enemy stats together.
+- Improved condition checks and mid-task corrections. Canceling one edit preserves the remaining steps, and resuming a task rechecks the project state.
+- Fixed turn-in instructions appearing in choice labels for multi-map quests. Improved checks for branch rewards and repeat claims.
+- Improved recall of confirmed story details. Answers follow the order of your questions and are less likely to include outdated or withdrawn details.
+
 ## 1.0.1
 
 - Reduced repeated requests for local Qwen3 queries and drafts. Improved checks for characters, dialogue and rewards in multi-map quests.

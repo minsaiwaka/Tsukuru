@@ -38,7 +38,7 @@ PATTERNS = {
     "transfer": r"带我去|通到|通往哪|去向|通向|送去|送到|传到|传送|落在地图|目标图|指向|送人的地方|场所移动|转移玩家|落点|回程|出口|入口|去不了|门往|teleport|transfer|landing|exits?|door",
     "event": r"事件|奖励|重复|分支|选项|回访|开关|变量|金币|扣款|卡死|触发|再聊|再对话|npc|event|reward|repeat|switch|variable|branch|gold|choice",
     "map": r"地图|图块|图层|地形|区域|通行|构图|map|tile|layer|terrain",
-    "quest": r"支线|任务链|委托|剧情任务|交付任务|quest",
+    "quest": r"支线|任务[链线]|委托|剧情任务|交付任务|quest",
     "battle": r"战斗|敌人|敌方|怪物|胜率|职业|经验值|技能|成长|装备|经济|商店|battle|skill|enemy|econom|level|combat|win rate",
     "assets": r"素材|行走图|插件|立绘|音乐|图片|贴图|sprite|asset|image|plugin|music",
     "live": r"试玩|实机|playtest|live test",

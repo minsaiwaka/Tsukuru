@@ -107,6 +107,8 @@ def _events(quest):
             type="string", minLength=1, description="该位置在用户原文中的人名或职业称呼"
         ),
     )
+    if quest.get("roleNames"):
+        props["name"]["enum"] = list(dict.fromkeys(quest["roleNames"]))
     event = definition("", "", props, list(props))["parameters"]
     return definition(
         "set_goals",
@@ -212,7 +214,7 @@ def _guided_dialogues(args, cast):
         + f"\n先去找{names[1]}，办妥再来告诉我结果。"
     )
     result["reminder"] = line(args["reminder"], "有消息了再来找我吧。")
-    result["after"] = line(args["after"], "上次的事多谢你了。")
+    result["after"] = "事情已经办妥了，多谢你跑这一趟。"
     if "milestones" in args:
         result["milestones"] = []
         for i, step in enumerate(args["milestones"], 1):
@@ -225,10 +227,14 @@ def _guided_dialogues(args, cast):
     for item in args["outcomes"]:
         action = item["label"]
         response = line(item["reply"], "")
-        if action not in response or re.search(r"[？?]|如何|怎么|决定了吗", response):
+        if action not in response or re.search(
+            r"[？?]|如何|怎么|选择|请|挑|再选|决定了吗", response
+        ):
             response = f"好，那就{action}。"
         closing = line(item["complete"], "")
-        if action not in closing or re.search(r"[？?]", closing):
+        if action not in closing or re.search(
+            r"[？?]|选择|请|再选|需要你|去找", closing
+        ):
             closing = f"原来你选了「{action}」。多谢你跑这一趟。"
         result["outcomes"].append(
             dict(item, reply=response + f"\n请把结果告诉{names[0]}。", complete=closing)
@@ -334,6 +340,7 @@ def focused_request(turn, current, art):
         or turn.p.legacy
         or j.get("assignment")
         or j.get("steered")
+        and not current.token
         or j["selected"]
         or j["todos"]
         or "localContext" not in j
@@ -346,7 +353,7 @@ def focused_request(turn, current, art):
     u = j["understanding"]
     if u.get("followUp") or u.get("unresolvedStep") or u.get("partial"):
         return
-    query = j["text"]
+    query = j.get("activeText", j["text"])
     data = {}
     memory = {k: v for k, v in j["localContext"].items() if v}
     if memory:
@@ -455,6 +462,21 @@ def focused_request(turn, current, art):
     return encode(turn.api, turn.token, messages, tools)
 
 
+def only_changes(j):
+    from .objectives import coverage
+
+    q = QUOTES.sub(" ", j.get("activeText", j["text"]))
+    return (
+        len(j.get("requirements", [])) > 1
+        and not coverage(j)
+        and not re.search(
+            r"查|问|[?？]|说明|讲|分析|列|验证|建议|原因|为什么|表格|比较|报告|实机|解释|脚本|格式|对比|怎么|json|是否",
+            q,
+            re.I,
+        )
+    )
+
+
 def checked_delivery(turn):
     """A verified simple draft doesn't need a second generation to narrate it."""
     j = turn.j
@@ -462,7 +484,7 @@ def checked_delivery(turn):
         not turn.api.get("qwenLocal")
         or turn.api["plain"]
         or turn.live
-        or j.get("steered")
+        or (j.get("steered") and not j.get("requirements"))
         or j["assignment"]
         or j["failures"]
         or j["pending"]
@@ -473,7 +495,8 @@ def checked_delivery(turn):
             r["tool"] in EDITORS or (r["tool"] == "inspect_map" and r.get("transfer"))
             for r in j["work"]
         )
-        or DETAIL.search(QUOTES.sub(" ", j["text"]))
+        or DETAIL.search(QUOTES.sub(" ", j.get("activeText", j["text"])))
+        and not only_changes(j)
         or agenda(turn.p, j).phase != Phase.REPORT
     ):
         return

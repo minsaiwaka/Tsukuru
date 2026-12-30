@@ -40,7 +40,7 @@ REVISIT = re.compile(
 WRITE = re.compile(
     # A naming constraint can require a verbatim role name. Only an explicit
     # production verb authorizes making the quest draft.
-    r"^(?:请|先|帮我|给我|\s)*做(?:跨|多|[两二三四五六七八九十\d]+)?(?:地图|图)?(?:支线|任务线)(?:任务)?草稿|"
+    r"^(?:请|先|帮我|给我|麻烦|\s)*(?:做|建立|编写|搭建|创建|写|制作)(?:一[条个段份])?(?:跨|多|[两二三四五六七八九十\d]+)?(?:地图|图)?(?:支线|任务线)(?:任务)?草稿|"
     r"新增|创建|新建|建一(?:条|个|段)|设为|设成|设到|设定为|上浮|下浮|上调|下调|修到|修至|加一个|放一个|添加|插入|删除|重做|优化|修好|修复|修正|调高|调低|提高|降低|增加|减少|增至|调整|生成|制作|设计|放置|写入|设置|改|换|编辑|替换|补上|做个|做一|安排|\b(?:add|create|modify|change|set|raise|reduce|move|repair|make|fix|write|design|edit|build|update|replace|place|remove|generate|draft|rewrite)\b",
     re.I,
 )
@@ -212,7 +212,67 @@ def plan(p, data, text):
     from .orchestration import restricted
     from .safety import COMPATIBLE, within_exclusions
 
-    rows, readonly = _plan(p, data, text)
+    from .intent import evidence, bind_events, predicate, mixed_attributes
+
+    needs = evidence(text) if len(text) <= 6000 else []
+    data["requestedEffects"] = needs
+    if (
+        not data.get("prohibitChanges")
+        and not data.get("quest")
+        and not data.get("preserveFields")
+        and not needs
+        and len(text) <= 6000
+    ):
+        gate = predicate(p, text)
+        if gate:
+            data["condition"] = gate
+    attributes = mixed_attributes(p, text, data, needs)
+    rows = None
+    if attributes and not data.get("unresolvedStep") and not data.get("partial"):
+        # Bind each event clause before collecting scalar arguments. A map
+        # destination in one clause must not capture a different event.
+        scope = dict(data)
+        combo, ro = bind_events(p, text, scope, needs, [attributes], False)
+        if (
+            not ro
+            and all(n.get("object") for n in needs)
+            and len([s for s in combo if restricted(s["tool"])]) == len(needs) + 1
+        ):
+            data.update(scope)
+            rows, readonly = combo, False
+    if rows is None:
+        rows, readonly = _plan(p, data, text)
+    rows, readonly = bind_events(p, text, data, needs, rows, readonly)
+    locked = data.get("lockedStats", [])
+    for row in rows:
+        if (
+            locked
+            and row["tool"] == "draft_foe"
+            and any(row["args"]["params"][i] != row["prior"][i] for i in locked)
+        ):
+            data["unresolvedStep"] = "计划涉及要求保持原样的属性。"
+            return [], True
+    if (
+        not readonly
+        and not data.get("quest")
+        and not data.get("prohibitChanges")
+        and not data.get("unresolvedStep")
+        and not any(r["tool"] == "draft_foe" for r in rows)
+        and needs
+        and not re.search(
+            r"若|如果|假如|只读|禁止|不要|否则|先别|别改|[?？]", QUOTES.sub("", text)
+        )
+    ):
+        from .intent import clauses
+
+        for part in clauses(text):
+            if ENEMY.search(part.command) and STAT.search(part.command):
+                try:
+                    stat = enemy_contract(p, fold(part.command))
+                except Unresolved:
+                    return [], True
+                if stat and not data.get("preserveFields"):
+                    rows.append(stat)
     if set(data.get("preserveFields", ())) & COMPATIBLE.keys():
         edits = [r for r in rows if restricted(r["tool"])]
         if any(not within_exclusions(data, r["tool"], r["args"]) for r in edits) or (
@@ -244,6 +304,7 @@ def _plan(p, data, text):
     readonly = (
         data.get("readOnly")
         or report_only
+        or (not WRITE.search(words) and bool(re.search("复述|原封不动|抄下来", words)))
         or bool(QUESTION.match(words))
         or bool(
             QUERY.search(words)
@@ -430,253 +491,14 @@ def _plan(p, data, text):
         if row not in rows:
             rows.append(row)
 
-    # Stats belong to a database record, independently of any event clause.
-    enemies = list(
-        dict.fromkeys(int(x or y) for x, y in ENEMY.findall(words) if len(x or y) <= 8)
+    rows, readonly = _attributes(
+        p, data, original_text, text, words, rows, readonly, add
     )
-    if (
-        not enemies
-        and STAT.search(words)
-        and not data.get("matches")
-        and not WRITE.search(words)
-    ):
-        records = [
-            i
-            for i, row in enumerate(p.db.get("Enemies", []))
-            if row
-            and len(fold(row.get("name", ""))) >= 2
-            and fold(row["name"]) in words
-        ]
-        if len(records) == 1:
-            enemies = records
-    # A quoted, explicitly rejected command can identify the subject of a
-    # subsequent read. Never take a value, requested field or edit from it.
-    if (
-        not enemies
-        and readonly
-        and data.get("prohibitChanges")
-        and not data.get("matches")
-        and STAT.search(words)
-        and not WRITE.search(words)
-        and re.search("当前|现在|原本|现有|目前|current", words)
-        and not re.search("角色|职业|主角|队友|玩家|其他|另一个|actor|class", words)
-    ):
-        quoted = list(QUOTES.finditer(original_text))
-        if len(quoted) == 1 and re.search(
-            r"(?:不(?:要|用|允许)|禁止|别|勿|不要实际|先不)(?:执行|应用|运行)\s*[:：]?\s*$|(?:do not|don't) (?:execute|apply)\s*$",
-            original_text[: quoted[0].start()],
-            re.I,
-        ):
-            ids = {
-                int(x or y)
-                for x, y in ENEMY.findall(fold(quoted[0][0]))
-                if len(x or y) <= 8
-            }
-            if len(ids) == 1:
-                key = next(iter(ids))
-                table = p.db.get("Enemies", [])
-                if 0 < key < len(table) and table[key]:
-                    data["quotedReadTarget"] = key
-                    enemies = [key]
-    if enemies and STAT.search(words) and not battle_args(words):
-        condition = None
-        if not data.get("prohibitChanges") and text == data.get(
-            "withoutIntro", original_text
-        ):
-            condition = branch(p, words)
-        if condition:
-            data["condition"] = condition
-            readonly = data["readOnly"] = not condition["apply"]
-            if not readonly:
-                words = f"敌人{condition['id']} {condition['field'].lower()}={condition['target']}"
-        elif re.search(
-            r"(?:若|假如|如果|只有|否则|才(?:调|改|设)|\bif\b)", words
-        ) and WRITE.search(words):
-            # An unresolved predicate cannot authorize an unconditional patch.
-            readonly = True
-        try:
-            # Do not take a separate transfer's coordinates as an attribute value.
-            stat_text = words
-            battle_steps = [
-                s
-                for s in data.get("steps", [])
-                if s["intents"] == ["battle"] and not s.get("ref")
-            ]
-            if not condition and len(battle_steps) == 1 and not readonly:
-                section = fold(QUOTES.sub(" ", battle_steps[0]["text"]))
-                if ENEMY.findall(section) == ENEMY.findall(words) and STAT.findall(
-                    section
-                ) == STAT.findall(words):
-                    stat_text = section
-            contract = None if readonly else enemy_contract(p, stat_text)
-        except Unresolved as exc:
-            data["unresolvedStep"] = str(exc)
-            if re.search("点数|百分比|增减|具体数值", str(exc)):
-                field = STAT.search(words)[1]
-                amount = re.search(
-                    r"(?<![\d.])\d{1,8}(?![\d.])", words[STAT.search(words).end() :]
-                )
-                if amount and re.search("点数说明", str(exc)):
-                    data["clarification"] = (
-                        f"敌人 {enemies[0]} 的 {field} 要调整 {amount[0]} 点，还是 {amount[0]}%？"
-                    )
-                else:
-                    data["clarification"] = (
-                        f"敌人 {enemies[0]} 的 {field} 要改到多少，或增减多少点、百分之几？"
-                    )
-            return [], True
-        if contract:
-            if "enemies" in data.get("preserveFields", []) or any(
-                "stat:" + str(i) in data.get("preserveFields", []) and old != new
-                for i, (old, new) in enumerate(
-                    zip(contract["prior"], contract["args"]["params"])
-                )
-            ):
-                data["unresolvedStep"] = "同一属性既要修改又要保留，请确认。"
-                return [], True
-            rows.append(contract)
-        else:
-            for key in enemies[:12]:
-                if key:
-                    add("database", dict(table="Enemies", id=key), verify=False)
-            if not REPLACEMENT.search(text) and not re.search(
-                r"传送|落点|transfer|landing", words
-            ):
-                readonly = True
-
-    for step in units(data, text):
-        ref = step.get("ref")
-        kinds = list(step["intents"])
-        raw = step["text"]
-        q = fold(QUOTES.sub(" ", step.get("shared", raw)))
-        if readonly and ref and not data.get("quest"):
-            from .understand import event_capabilities
-
-            caps = event_capabilities(p, ref)
-            if (
-                "transfer" in caps
-                and "传送" in q
-                and re.search("目标|落点|能否到达", q)
-                and not re.search("步|走|路线|路径|距离", q)
-            ):
-                kinds = [v for v in kinds if v != "route"]
-            if (
-                "transfer" not in caps
-                and re.search("最少.*步|最短.*步|几步|多少步", q)
-                and "route" not in kinds
-            ):
-                kinds.append("route")
-        dest = None
-        if "transfer" in kinds:
-            try:
-                # A safety condition may prohibit execution. Still validate
-                # a concrete proposed landing, without creating an edit.
-                proposal = re.split(
-                    r"[，,。?？;；](?=\s*(?:若|如果|假如|if\b))", q, maxsplit=1
-                )[0]
-                if not readonly or proposal != q or POINT.search(q):
-                    dest = transfer_contract(p, proposal, ref)
-                    if dest and not readonly and proposal == q:
-                        rows.append(dest)
-                    elif proposal != q or readonly:
-                        dest = None
-                        readonly = True
-            except Unresolved as exc:
-                data["unresolvedStep"] = str(exc)
-                return [], True
-        if ref:
-            args = dict(mapId=ref["mapId"], eventId=ref["eventId"])
-            if readonly and not verify and not WRITE.search(q):
-                from .understand import event_capabilities
-
-                capabilities = event_capabilities(p, ref)
-                # A transfer-only event has no speech. A lookup about its
-                # destination needs the landing check even for an unknown verb.
-                if (
-                    "transfer" in capabilities
-                    and not {"dialogue", "route"}.intersection(kinds)
-                    and not REVISIT.search(q)
-                ):
-                    kinds = [*kinds, "transfer"]
-                if not {"transfer", "dialogue", "route"}.intersection(
-                    kinds
-                ) and not REVISIT.search(q):
-                    add("inspect_map", args, verify=False)
-            edit = None if readonly else replacement(p, ref, raw)
-            if edit:
-                add("revise_dialogue", edit)
-            elif (
-                not readonly
-                and "dialogue" in kinds
-                and REPLACEMENT.search(raw)
-                and EDIT.search(QUOTES.sub(" ", raw))
-            ):
-                data["unresolvedStep"] = raw[:200]
-                return [], True
-            elif (
-                data.get("multiple")
-                and kinds == ["event"]
-                and not REVISIT.search(q)
-                and not verify
-            ):
-                add("inspect_map", args, verify=False)
-            if "route" in kinds:
-                add("route_trials", args, verify=verify)
-            if REVISIT.search(q) and ("event" in kinds) and not (edit and not verify):
-                add("explore_event", args, verify=verify)
-            if "transfer" in kinds:
-                # A diagnostic question is answered by an invalid landing too.
-                # Explicit acceptance gates and requested edits still require success.
-                diagnostic = (
-                    readonly
-                    and not dest
-                    and re.search(
-                        r"能否|是否|有无|能不能|有没有|吗[?？。 ]*$|[?？]$", q
-                    )
-                    and not re.search(
-                        r"验收|验证|必须|务必|确保|不得|才算|verify|validate", words
-                    )
-                )
-                add(
-                    "inspect_map",
-                    args,
-                    verify=bool(dest) or (verify and not diagnostic),
-                    transfer=True,
-                )
-            elif "dialogue" in kinds and not edit:
-                add("inspect_map", args, verify=verify)
-            if (
-                verify
-                and "event" in kinds
-                and "route" not in kinds
-                and not edit
-                and not {"transfer", "dialogue"}.intersection(kinds)
-            ):
-                add("explore_event", args, verify=True)
-        else:
-            if "transfer" in kinds and (
-                re.search(
-                    r"全工程|所有地图|全地图|project.wide|all maps|all transfers", q
-                )
-                or data.get("steps")
-                and not data.get("mapIds")
-            ):
-                add("review_transfers", {}, verify=verify)
-            for kind, n in reference_ids(q):
-                add("references", dict(kind=kind, id=n), verify=verify)
-            if (
-                re.search(r"检查工程|检查项目|工程检查|audit|check (the )?project", q)
-                and "transfer" not in kinds
-            ):
-                add("audit", {}, verify=verify)
-        if "battle" in kinds:
-            for battle in battle_args(q):
-                add("battle_trials", battle, verify=verify)
-    # A reference question can share a sentence with a named event. Keep
-    # its independent obligation even if the parser bound the whole sentence.
-    if readonly and re.search(r"引用|哪里用|referenc|where.*used", words):
-        for kind, number in reference_ids(words):
-            add("references", dict(kind=kind, id=number), verify=verify)
+    if data.get("unresolvedStep"):
+        return [], True
+    rows, readonly = _event_steps(p, data, text, words, rows, readonly, verify, add)
+    if data.get("unresolvedStep"):
+        return [], True
     if not rows and not WRITE.search(words):
         for mid in data.get("mapIds", []):
             if re.search(r"图层|通行|地形|layers?|terrain", words):
@@ -756,6 +578,275 @@ def _plan(p, data, text):
                 hit.start() if hit and row["tool"] == "database" else len(text),
             )
         )
+    return rows, readonly
+
+
+def _attributes(p, data, original_text, text, words, rows, readonly, add):
+    # Stats belong to a database record, independently of any event clause.
+    enemies = list(
+        dict.fromkeys(int(x or y) for x, y in ENEMY.findall(words) if len(x or y) <= 8)
+    )
+    if (
+        not enemies
+        and STAT.search(words)
+        and not data.get("matches")
+        and not WRITE.search(words)
+    ):
+        records = [
+            i
+            for i, row in enumerate(p.db.get("Enemies", []))
+            if row
+            and len(fold(row.get("name", ""))) >= 2
+            and fold(row["name"]) in words
+        ]
+        if len(records) == 1:
+            enemies = records
+    # A quoted, explicitly rejected command can identify the subject of a
+    # subsequent read. Never take a value, requested field or edit from it.
+    if (
+        not enemies
+        and readonly
+        and data.get("prohibitChanges")
+        and not data.get("matches")
+        and STAT.search(words)
+        and not WRITE.search(words)
+        and re.search("当前|现在|原本|现有|目前|current", words)
+        and not re.search("角色|职业|主角|队友|玩家|其他|另一个|actor|class", words)
+    ):
+        quoted = list(QUOTES.finditer(original_text))
+        if len(quoted) == 1 and re.search(
+            r"(?:不(?:要|用|允许)|禁止|别|勿|不要实际|先不)(?:执行|应用|运行)\s*[:：]?\s*$|(?:do not|don't) (?:execute|apply)\s*$",
+            original_text[: quoted[0].start()],
+            re.I,
+        ):
+            ids = {
+                int(x or y)
+                for x, y in ENEMY.findall(fold(quoted[0][0]))
+                if len(x or y) <= 8
+            }
+            if len(ids) == 1:
+                key = next(iter(ids))
+                table = p.db.get("Enemies", [])
+                if 0 < key < len(table) and table[key]:
+                    data["quotedReadTarget"] = key
+                    enemies = [key]
+    if enemies and STAT.search(words) and not battle_args(words):
+        condition = None
+        if not data.get("prohibitChanges") and text == data.get(
+            "withoutIntro", original_text
+        ):
+            condition = data.get("condition") or branch(p, words)
+        if condition:
+            data["condition"] = condition
+            readonly = data["readOnly"] = not condition["apply"]
+            if not readonly:
+                words = f"敌人{condition['id']} {condition['field'].lower()}={condition['target']}"
+        elif re.search(
+            r"(?:若|假如|如果|只有|否则|才(?:调|改|设)|\bif\b)", words
+        ) and WRITE.search(words):
+            # An unresolved predicate cannot authorize an unconditional patch.
+            if not data.get("prohibitChanges") and not re.search(
+                "如何|怎么|建议|方案|会不会|假设|假如|[?？]", words
+            ):
+                data["unresolvedStep"] = "条件、对象或执行分支尚未绑定。"
+            readonly = True
+        try:
+            # Do not take a separate transfer's coordinates as an attribute value.
+            stat_text = words
+            battle_steps = [
+                s
+                for s in data.get("steps", [])
+                if s["intents"] == ["battle"] and not s.get("ref")
+            ]
+            if not condition and len(battle_steps) == 1 and not readonly:
+                section = fold(QUOTES.sub(" ", battle_steps[0]["text"]))
+                if ENEMY.findall(section) == ENEMY.findall(words) and STAT.findall(
+                    section
+                ) == STAT.findall(words):
+                    stat_text = section
+            contract = None if readonly else enemy_contract(p, stat_text)
+        except Unresolved as exc:
+            data["unresolvedStep"] = str(exc)
+            if re.search("点数|百分比|增减|具体数值", str(exc)):
+                field = STAT.search(words)[1]
+                amount = re.search(
+                    r"(?<![\d.])\d{1,8}(?![\d.])", words[STAT.search(words).end() :]
+                )
+                if amount and re.search("点数说明", str(exc)):
+                    data["clarification"] = (
+                        f"敌人 {enemies[0]} 的 {field} 要调整 {amount[0]} 点，还是 {amount[0]}%？"
+                    )
+                else:
+                    data["clarification"] = (
+                        f"敌人 {enemies[0]} 的 {field} 要改到多少，或增减多少点、百分之几？"
+                    )
+            return [], True
+        if contract:
+            if "enemies" in data.get("preserveFields", []) or any(
+                "stat:" + str(i) in data.get("preserveFields", []) and old != new
+                for i, (old, new) in enumerate(
+                    zip(contract["prior"], contract["args"]["params"])
+                )
+            ):
+                data["unresolvedStep"] = "同一属性既要修改又要保留，请确认。"
+                return [], True
+            rows.append(contract)
+        else:
+            for key in enemies[:12]:
+                if key:
+                    add("database", dict(table="Enemies", id=key), verify=False)
+            if not REPLACEMENT.search(text) and not re.search(
+                r"传送|落点|transfer|landing", words
+            ):
+                readonly = True
+
+    return rows, readonly
+
+
+def _event_steps(p, data, text, words, rows, readonly, verify, add):
+    for step in units(data, text):
+        ref = step.get("ref")
+        kinds = list(step["intents"])
+        raw = step["text"]
+        q = fold(QUOTES.sub(" ", step.get("shared", raw)))
+        if readonly and ref and not data.get("quest"):
+            from .understand import event_capabilities
+
+            caps = event_capabilities(p, ref)
+            if (
+                "transfer" in caps
+                and "传送" in q
+                and re.search(
+                    "目标|落点|能否到达|哪张图|哪一张|哪幅|到哪|目的地|真的在|存在", q
+                )
+                and not re.search("步|走|路线|路径|距离", q)
+            ):
+                kinds = [v for v in kinds if v != "route"]
+            if (
+                "transfer" not in caps
+                and re.search("最少.*步|最短.*步|几步|多少步", q)
+                and "route" not in kinds
+            ):
+                kinds.append("route")
+        dest = None
+        if "transfer" in kinds:
+            try:
+                # A safety condition may prohibit execution. Still validate
+                # a concrete proposed landing, without creating an edit.
+                proposal = re.split(
+                    r"[，,。?？;；](?=\s*(?:若|如果|假如|if\b))", q, maxsplit=1
+                )[0]
+                if not readonly or proposal != q or POINT.search(q):
+                    dest = transfer_contract(p, proposal, ref)
+                    if dest and not readonly and proposal == q:
+                        rows.append(dest)
+                    elif proposal != q or readonly:
+                        dest = None
+                        readonly = True
+            except Unresolved as exc:
+                data["unresolvedStep"] = str(exc)
+                return [], True
+        if ref:
+            args = dict(mapId=ref["mapId"], eventId=ref["eventId"])
+            if readonly and not verify and not WRITE.search(q):
+                from .understand import event_capabilities
+
+                capabilities = event_capabilities(p, ref)
+                # A transfer-only event has no speech. A lookup about its
+                # destination needs the landing check even for an unknown verb.
+                if (
+                    "transfer" in capabilities
+                    and not {"dialogue", "route"}.intersection(kinds)
+                    and not REVISIT.search(q)
+                ):
+                    kinds = [*kinds, "transfer"]
+                if not {"transfer", "dialogue", "route"}.intersection(
+                    kinds
+                ) and not REVISIT.search(q):
+                    add("inspect_map", args, verify=False)
+            edit = None if readonly else replacement(p, ref, raw)
+            if edit:
+                add("revise_dialogue", edit)
+            elif (
+                not readonly
+                and "dialogue" in kinds
+                and REPLACEMENT.search(raw)
+                and EDIT.search(QUOTES.sub(" ", raw))
+            ):
+                data["unresolvedStep"] = raw[:200]
+                return [], True
+            elif (
+                data.get("multiple")
+                and kinds == ["event"]
+                and not REVISIT.search(q)
+                and not verify
+            ):
+                add("inspect_map", args, verify=False)
+            if (
+                readonly
+                and re.search("开场|原话|原文|第一句|逐字|复述", words)
+                and not any(
+                    r["tool"] == "inspect_map" and r["args"] == args for r in rows
+                )
+            ):
+                add("inspect_map", args, verify=False)
+            if "route" in kinds:
+                add("route_trials", args, verify=verify)
+            if REVISIT.search(q) and ("event" in kinds) and not (edit and not verify):
+                add("explore_event", args, verify=verify)
+            if "transfer" in kinds:
+                # A diagnostic question is answered by an invalid landing too.
+                # Explicit acceptance gates and requested edits still require success.
+                diagnostic = (
+                    readonly
+                    and not dest
+                    and re.search(
+                        r"能否|是否|有无|能不能|有没有|吗[?？。 ]*$|[?？]$", q
+                    )
+                    and not re.search(
+                        r"验收|验证|必须|务必|确保|不得|才算|verify|validate", words
+                    )
+                )
+                add(
+                    "inspect_map",
+                    args,
+                    verify=bool(dest) or (verify and not diagnostic),
+                    transfer=True,
+                )
+            elif "dialogue" in kinds and not edit:
+                add("inspect_map", args, verify=verify)
+            if (
+                verify
+                and "event" in kinds
+                and "route" not in kinds
+                and not edit
+                and not {"transfer", "dialogue"}.intersection(kinds)
+            ):
+                add("explore_event", args, verify=True)
+        else:
+            if "transfer" in kinds and (
+                re.search(
+                    r"全工程|所有地图|全地图|project.wide|all maps|all transfers", q
+                )
+                or data.get("steps")
+                and not data.get("mapIds")
+            ):
+                add("review_transfers", {}, verify=verify)
+            for kind, n in reference_ids(q):
+                add("references", dict(kind=kind, id=n), verify=verify)
+            if (
+                re.search(r"检查工程|检查项目|工程检查|audit|check (the )?project", q)
+                and "transfer" not in kinds
+            ):
+                add("audit", {}, verify=verify)
+        if "battle" in kinds:
+            for battle in battle_args(q):
+                add("battle_trials", battle, verify=verify)
+    # A reference question can share a sentence with a named event. Keep
+    # its independent obligation even if the parser bound the whole sentence.
+    if readonly and re.search(r"引用|哪里用|referenc|where.*used", words):
+        for kind, number in reference_ids(words):
+            add("references", dict(kind=kind, id=number), verify=verify)
     return rows, readonly
 
 

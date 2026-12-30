@@ -146,6 +146,16 @@ class Turn:
         """Resolve deterministic project reads before asking the model to decide."""
         for _ in range(4):
             await self._observe()
+            if (
+                not self.j["steering"]
+                and not self.j["assignment"]
+                and self.j["understanding"].get("clarification")
+                and not self.j["work"]
+                and not self.j["pending"]
+                and len(self.j["log"]) == self.base
+            ):
+                self.accept(dict(role="assistant", content=""))
+                return None
             if not self.j["steering"]:
                 return self.wire()
             self.round -= 1
@@ -153,6 +163,9 @@ class Turn:
 
     async def _observe(self):
         self.prepare(refresh=False)
+        from .progress import recheck_condition
+
+        recheck_condition(self)
         await self.refresh_reads()
 
     async def refresh_reads(self):
@@ -249,7 +262,27 @@ class Turn:
         return result
 
     def wire(self):
-        return turn_request.wire(self)
+        from .objectives import trace, coverage
+
+        wire = turn_request.wire(self)
+        trace(
+            self.j,
+            "request",
+            steps=len(self.j["work"]),
+            gaps=coverage(self.j),
+            path=getattr(self, "request_path", "unknown"),
+            visible=[
+                x.get("function", {}).get("name")
+                for x in wire.get("payload", {}).get("tools", [])
+                if isinstance(x, dict)
+            ]
+            if isinstance(wire, dict)
+            else [],
+            tools=len(wire.get("payload", {}).get("tools", []))
+            if isinstance(wire, dict)
+            else None,
+        )
+        return wire
 
     def prepare(self, refresh=True):
         self.state()
@@ -279,7 +312,10 @@ class Turn:
 
     def accept(self, message):
         j = self.j
-        if j["steering"]:
+        from .progress import recheck_condition
+
+        if j["steering"] or recheck_condition(self):
+            self.save()
             return self.state()
         if (
             j.get("understanding", {}).get("clarification")
@@ -333,6 +369,7 @@ class Turn:
             todos=j.get("todos", []),
             readings=j["readings"],
             timeline=j["timeline"],
+            audit=j.get("audit", []),
             changes=0 if error else len(j["log"]) - self.base,
             evidence=j["evidence"],
             goals=j["goals"],
@@ -392,6 +429,7 @@ class Turn:
                 bool(self.j["issues"])
                 and (
                     changes
+                    or self.j.get("requirements")
                     or self.j["understanding"].get("quest")
                     or any(
                         r["name"] == "draft_quest" for r in self.j["log"][self.base :]

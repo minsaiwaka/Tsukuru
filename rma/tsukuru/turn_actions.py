@@ -47,6 +47,9 @@ async def dispatch(turn, name, a):
         rows = resolve_parts(p, j, a["parts"], turn.book.data["aliases"])
         check(all(r["tool"] in turn.defs for r in rows), "当前工程不支持该步骤。")
         j["work"] = rows
+        from .progress import checkpoint
+
+        checkpoint(j)
         turn.align_tools()
         await turn.refresh_reads()
         return dict(
@@ -117,6 +120,16 @@ def register(turn, a):
     objective = j["understanding"].get("quest")
     if objective and not j["assignment"]:
         expected = objective["places"]
+        if objective.get("roleNames"):
+            for pt, label in zip(expected, objective["roleNames"], strict=True):
+                for goal in a["goals"]:
+                    if goal.get("kind") == "event" and all(
+                        goal.get(k) == v for k, v in pt.items()
+                    ):
+                        check(
+                            goal.get("name") == label,
+                            f"请核对地图 {pt['mapId']} 角色，原文为{label}。",
+                        )
         source = QUOTES.sub(" ", j.get("activeText", j["text"]))
         for goal in a["goals"]:
             if goal.get("kind") == "event" and isinstance(goal.get("name"), str):
@@ -157,6 +170,12 @@ async def edit(turn, name, a):
     from .safety import assert_scope
 
     assert_scope(j, name, a)
+    from .progress import operation
+    from .objectives import coverage
+
+    check(operation(j, name, a) not in j.get("operations", {}), "本轮已执行相同操作。")
+    missing = coverage(j)
+    check(not missing, "；".join(missing))
     intent = j.get("understanding", {})
     if name.startswith("revise_") and "eventId" in a and not j["assignment"]:
         if intent.get("ambiguous"):
@@ -164,6 +183,19 @@ async def edit(turn, name, a):
             check(
                 len(names) == len(set(names)) and intent["matchCount"] == len(names),
                 "找到多个同名事件，请先确认地图和事件编号。",
+            )
+        from .objectives import matches
+
+        kind = {"revise_dialogue": "dialogue", "revise_event": "transfer"}.get(name)
+        targets = [
+            v
+            for v in j.get("requirements", [])
+            if v.get("kind") == kind and v.get("object")
+        ]
+        if targets and (name == "revise_dialogue" or a.get("type") == "transfer"):
+            check(
+                any(matches(v, dict(tool=name, args=a)) for v in targets),
+                "对象或内容与原要求不一致。",
             )
         ref = intent.get("subject")
         if (
@@ -244,6 +276,10 @@ async def edit(turn, name, a):
     entry = dict(taskId=j["id"], name=method, args=params)
     if name == "draft_forge_character":
         entry.update(args=dict(a, width=result["frame"][0], height=result["frame"][1]))
+    from .progress import operation
+
+    op = operation(j, name, a)
+    j.setdefault("operations", {})[op] = dict(revision=turn.p.rev, index=len(j["log"]))
     j["log"].append(entry)
     return dict(result, delivery="draft", writtenToDisk=False)
 

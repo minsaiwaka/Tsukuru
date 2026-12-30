@@ -11,7 +11,7 @@ from .semantics import QUOTES
 from .understand import valid_ref
 
 
-def anchors(history, confirmed=False, query=""):
+def anchors(history, confirmed=False, query="", *, withdrawn=None):
     """Refer back to prior user decisions, never promote model prose to active instructions."""
     from unicodedata import normalize
 
@@ -42,6 +42,8 @@ def anchors(history, confirmed=False, query=""):
             if pair and not re.search(r"[?？]$|是不是|是否", part.strip()):
                 key = normalize("NFKC", pair[1].strip()).casefold()
                 kept.pop(key, None)
+                if withdrawn is not None:
+                    withdrawn.pop(key, None)
                 kept[key] = dict(
                     key=pair[1].strip(), value=pair[2], userTurn=turn_number
                 )
@@ -51,7 +53,10 @@ def anchors(history, confirmed=False, query=""):
                 re.I,
             )
             if forget:
-                kept.pop(normalize("NFKC", forget[1].strip()).casefold(), None)
+                key = normalize("NFKC", forget[1].strip()).casefold()
+                removed = kept.pop(key, None)
+                if removed and withdrawn is not None:
+                    withdrawn[key] = dict(key=removed["key"], userTurn=turn_number)
     return select_decisions(kept.values(), query)
 
 
@@ -120,6 +125,12 @@ def revise(turn, instruction):
     from .execution import retain_independent_reads
 
     retain_independent_reads(j, turn.p, fork, {target["tool"]})
+    from .objectives import matches, requirements
+
+    intact = [item for item in j.get("requirements", []) if not matches(item, target)]
+    if not remove:
+        intact.extend(requirements(turn.e.project, instruction, u))
+    j["scopedRequirements"] = intact
     turn.p = fork
     j.update(
         work=remaining,
@@ -208,6 +219,9 @@ def independently_check(turn):
                 candidate.common = value
     if candidate.maps.keys() != p.maps.keys() or candidate.db.keys() != p.db.keys():
         raise ValueError("导出内容与用户指定目标不一致。地图或数据库文件列表已改变。")
+    from .objectives import verify_delta
+
+    verify_delta(turn, candidate)
     for g in goals_for(turn.j.get("work", [])):
         if not goal_met(candidate, g):
             raise ValueError("导出内容与用户指定目标不一致。" + mismatch(candidate, g))

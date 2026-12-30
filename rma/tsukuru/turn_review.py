@@ -83,6 +83,9 @@ def obligations(turn, message, request_text, rows):
         r["name"] == "draft_quest" for r in j["log"][turn.base :]
     ):
         issues.append("支线草稿尚未完成。")
+    from .objectives import coverage
+
+    issues.extend(coverage(j, turn.p))
     if rows:
         issues.extend(gaps(turn.p, rows, j["evidence"]))
     if len(j["log"]) > turn.base and not j["goals"] and not (stage or {}).get("checks"):
@@ -146,6 +149,7 @@ def obligations(turn, message, request_text, rows):
             except (ValueError, IndexError, KeyError, TypeError) as exc:
                 issues.append("支线复验失败 · " + str(exc))
     issues += list(j["failures"].values())
+    issues.extend(j.get("blockedTargets", {}).values())
     return stage, issues
 
 
@@ -234,9 +238,59 @@ def wording(turn, message, stage, issues, request_text, rows):
                 f"M{r['mapId']:03} · {r['mapName']} · E{r['eventId']:03} · {r['name']} ({r['x']}, {r['y']})"
                 for r in j["understanding"]["matches"]
             )
+        if j["understanding"].get("condition") and turn.language == "zh-CN":
+            from .read_reports import condition_report
+
+            observed = condition_report(turn.p, j)
+            if observed:
+                report = observed
+            else:
+                issues.append("缺少与当前条件一致的属性读数。")
         if report:
             answer = report
             j["messages"][-1] = dict(message, content=report)
+    if (
+        (j.get("sessionFacts") or j.get("retiredFacts"))
+        and j.get("readOnly")
+        and not rows
+        and not stage
+        and not j.get("steered")
+    ):
+        retired = j.get("retiredFacts", [])
+        facts = sorted(
+            j.get("sessionFacts", [])
+            + [dict(v, value="已撤销，暂无新设定") for v in retired],
+            key=lambda x: x.get("questionOffset", 0),
+        )
+        if re.search(
+            r"确认|约定|设定|定稿|定下|拍板|决定|回忆", request_text
+        ) and not re.search("为何|为什么|来源|哪轮|解释|比较|冲突|历史", request_text):
+            if (
+                not all(str(f["value"]) in answer for f in facts)
+                or retired
+                or (
+                    "会话确认" in answer
+                    or "questionOffset" in answer
+                    or "userTurn" in answer
+                    or re.search(r'"(?:key|value)"\s*:', answer)
+                )
+                and not re.search(r"json|结构化", request_text, re.I)
+            ):
+                answer = "\n".join(f"{f['key']} · {f['value']}" for f in facts)
+                j["messages"][-1] = dict(message, content=answer)
+    if not issues and j.get("readOnly") and not stage and turn.language == "zh-CN":
+        from .art_direction import TOPICS, topics
+
+        if (
+            "scroll" in topics(request_text)
+            and re.search("建议|怎么|如何", request_text)
+            and not re.search(
+                "实测|工程中|检查|素材|截图|阴影|图块|遮挡|测量", request_text
+            )
+            and all(r["tool"] == "review_layers" for r in rows)
+        ):
+            answer = TOPICS["scroll"][1]
+            j["messages"][-1] = dict(message, content=answer)
     reporting = validate_answer(turn.p, j, answer, goals_for(rows))
     # Repair only the final wording, never a failed action or an
     # unmet obligation. Recheck the replacement before accepting it.
@@ -291,7 +345,9 @@ def retry_allowed(turn, answer, issues):
     ):
         return False
     # A change in model prose or in tool-call IDs is not progress.
-    milestone = [s["id"] for s in plan.steps if s["status"] == "done"]
+    from .progress import status
+
+    milestone = status(j, plan.steps)
     history = j.setdefault("repairProgress", [])
     prior = [item for item in history if item["done"] == milestone]
     key = sorted(issues)
@@ -336,6 +392,9 @@ def decide(turn, message):
 
         if j["understanding"].get("followUp"):
             answer = route_summary(turn.p, j, turn.language) or answer
+    from .objectives import trace
+
+    trace(j, "delivery", remaining=len(issues), changes=len(j["log"]) - turn.base)
     j["issues"] = issues
     if answer.startswith("[NEED_INPUT]"):
         j["answer"] = answer.removeprefix("[NEED_INPUT]").strip() or "请补充任务信息。"

@@ -514,7 +514,7 @@ def qualifiers(text):
             # A trailing restriction can name the excluded map. Only remove
             # it when there is exactly one different, explicit target map.
             named = re.search(
-                r"(?:(?:别改|不要动|不要改|别动)地图\s*(\d{1,5})的?同名(?:事件|角色|人物|NPC)|地图\s*(\d{1,5})的?同名(?:的|角色|事件)(?:别碰|不动|不要碰|不改))$",
+                r"(?:(?:别改|不要动|不要改|别动)地图\s*(\d{1,5})的?同名(?:事件|角色|人物|NPC)|地图\s*(\d{1,5})(?:的?同名(?:的|角色|事件)|的(?:那个)?|那个)(?:别碰|不动|不要动|不要碰|不改|不要改|保持原样|照旧))$",
                 part,
                 re.I,
             )
@@ -600,7 +600,19 @@ def qualifiers(text):
             if STAT.fullmatch(target):
                 protected.add("stat:" + str(PARAMS[target]))
                 continue
-            if target in ("技能列表", "技能", "名字", "名称", "事件名", "事件名称"):
+            if target in (
+                "技能列表",
+                "技能",
+                "名字",
+                "名称",
+                "事件名",
+                "事件名称",
+                "掉落物",
+                "掉落",
+                "掉落列表",
+                "掉落道具",
+                "战利品",
+            ):
                 protected.add("metadata")
                 continue
             if target in {"装备", "装备栏", "武器", "防具"}:
@@ -622,7 +634,7 @@ def qualifiers(text):
             protected.add("metadata")
             continue
         if re.fullmatch(
-            r"(?:仍|继续|请)?(?:(?:保持|保留)(?:现在的|当前的|原有的)?传送(?:不变)?|(?:现有|原有|当前)?传送(?:点|连接|路线|落点)?(?:保持|维持|照旧|保留|不改|不动|别动|不能动|不变)(?:原样|原状|不变)?)",
+            r"(?:仍|继续|请)?(?:(?:保持|保留)(?:现在的|当前的|原有的|已有的?|现有的?)?传送(?:不变|原样)?|(?:现有|原有|当前|已有)?传送(?:点|连接|路线|落点)?(?:保持|维持|照旧|保留|不改|不动|别动|不能动|不能改|不变)(?:原样|原状|不变)?)",
             scope,
         ):
             protected.add("preserveLanding")
@@ -747,7 +759,13 @@ def _bind_named_clauses(p, text):
         )
         if not speech:
             speech = re.fullmatch(
-                r"\s*([^，。；;「」“”]{1,40}?)改口说(「[^「」]+」|“[^“”]+”)\s*", raw
+                r"\s*(?:请)?(?:让)?([^，。；;「」“”]{1,40}?)改口说(「[^「」]+」|“[^“”]+”)\s*",
+                raw,
+            )
+        if not speech:
+            speech = re.fullmatch(
+                r"\s*(?:请|再|先|然后|帮我|只)*(?:修改|改|调整)([^，。；;「」“”]{1,40}?)的?(?:第一句(?:话)?|开场白|首句)为\s*(「[^「」]+」|“[^“”]+”)\s*",
+                raw,
             )
         if reverse:
             dest, label = reverse.groups()
@@ -755,6 +773,10 @@ def _bind_named_clauses(p, text):
             label, dest = direct.groups()
         elif speech:
             label, literal = speech.groups()
+            # Preserve the map qualifier in a direct quotation. The two
+            # objects of a keep/edit request must be resolved separately.
+            if MAP.search(fold(label)):
+                raw = label + "的对白改成" + literal
         if (
             label
             and sum(
@@ -774,7 +796,11 @@ def understand(p, text, aliases=(), history=(), selected=None):
     prohibited = bool(NO_ACTION.search(unquoted))
     # A matched prefix must end at a clause boundary.
     cleaned = without_preface(text) if len(text) <= 6000 else text
-    if len(cleaned) <= 6000 and not prohibited and not READ_ONLY.search(unquoted):
+    if (
+        len(cleaned) <= 6000
+        and not prohibited
+        and (not READ_ONLY.search(unquoted) or re.search(r"改口说", unquoted))
+    ):
         cleaned = _bind_named_clauses(p, cleaned)
     result = _scoped_request(p, cleaned, aliases, history, selected)
     # Binding can use the full request, but a rejected quotation must not
@@ -802,15 +828,48 @@ def understand(p, text, aliases=(), history=(), selected=None):
 
 def _scoped_request(p, text, aliases=(), history=(), selected=None):
     if len(text) <= 6000 and BOUNDARY.search(text):
+        from .intent import stat_scope
+
+        scoped = stat_scope(text)
+        if scoped:
+            core, protected = scoped
+            request = _resolve(p, core, aliases, history, selected)
+            request.update(positiveText=core, lockedStats=sorted(protected))
+            return request
         # The protected event must resolve to a different identity. Never drop
         # a ban that is global, ambiguous or refers to the same object.
         if REPLACEMENT.search(text) or POINT.search(fold(QUOTES.sub(" ", text))):
             fragments = list(clauses(text))
+            # A subject followed immediately by an explicit dialogue field
+            # can be scoped before resolving a protected namesake.
+            attached = []
+            for frag in fragments:
+                if (
+                    attached
+                    and REPLACEMENT.search(frag)
+                    and re.match(
+                        r"^(?:第一句(?:话)?|首句|台词|对白|开场白)(?:换|改|替换|设|更新)",
+                        frag,
+                    )
+                    and re.fullmatch(
+                        r"(?:我|请|只|想|要|帮我|先|再|只想)*(?:改|修改|调整|编辑|换)(?:一下)?地图\s*\d+\s*(?:里|上|的|那个)*[^，。；;？]{1,36}",
+                        attached[-1],
+                    )
+                    and not READ_ONLY.search(attached[-1])
+                    and not re.search(
+                        r"不要|不想|暂不|禁止|不改|别改|无需|照旧|不动|保留|保持|分析|假如|如果",
+                        attached[-1],
+                    )
+                ):
+                    attached[-1] += "的" + frag
+                else:
+                    attached.append(frag)
+            fragments = attached
             negatives = [
                 f
                 for f in fragments
                 if re.fullmatch(
-                    r".{1,40}(?:不用改了?|不要改|保持不变|别碰|别动)|(?:别|不要|无需)(?:动|碰|改|更改|修改|改动).{1,40}",
+                    r".{1,40}(?:不用改了?|不要改|保持不变|保持原样|保留原样|照旧|别碰|别动|不改|不动)|(?:别|不要|无需)(?:动|碰|改|更改|修改|改动).{1,40}",
                     f,
                 )
             ]

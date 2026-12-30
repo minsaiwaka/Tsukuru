@@ -244,6 +244,10 @@ def target_key(r):
 
 
 def eligible(j):
+    from .objectives import coverage
+
+    if coverage(j):
+        return False
     if not j.get("work") or j.get("assignment") or j.get("readOnly") or j.get("effect"):
         return False
     request = j.get("understanding", {})
@@ -346,10 +350,26 @@ def agenda(p, j):
             Phase.VALIDATE if j.get("goals") else Phase.INSPECT, steps, reads, None
         )
     if edits:
+        from .progress import key
+
+        unresolved = set(j.get("blockedTargets", {}))
+        for step in steps:
+            if step["status"] == "done":
+                unresolved.discard(key(step["tool"], step["args"]))
+        deps = j.get("dependencies", {})
+        blocked = [
+            i
+            for i in edits
+            if unresolved.intersection(
+                deps.get(key(steps[i - 1]["tool"], steps[i - 1]["args"]), ())
+            )
+        ]
+        if blocked:
+            return Agenda(Phase.RECOVER, steps, blocked, None)
         token = None
         # A failed validation may be a pre-existing defect this task repairs.
         if eligible(j) and not j["goals"] and len(edits) == len(goals_for(steps)):
-            token = sha(dump([j["id"], p.rev, j["work"]]))[:16]
+            token = sha(dump([j["id"], j.get("generation", 0), p.rev, j["work"]]))[:16]
         return Agenda(Phase.EDIT, steps, edits, token)
     if failed or j.get("failures"):
         return Agenda(Phase.RECOVER, steps, failed, None)
@@ -377,6 +397,7 @@ async def stage_plan(turn, token):
     check(not j["steering"] and len(j["log"]) == turn.base, "本轮已变化，请重新核对。")
     prior = turn.p
     old_goals = j["goals"]
+    prior_ops = deepcopy(j.get("operations", {}))
     prior_reads = {key: deepcopy(j.get(key)) for key in ("observations", "evidence")}
     try:
         await turn.dispatch("set_goals", dict(goals=deepcopy(goals_for(j["work"]))))
@@ -408,6 +429,7 @@ async def stage_plan(turn, token):
     except BaseException:
         turn.p = prior
         j["goals"] = old_goals
+        j["operations"] = prior_ops
         for key, items in prior_reads.items():
             if items is not None:
                 j[key] = items
@@ -430,9 +452,9 @@ def recovery(p, j, name, error, args=None, *, cause=None):
         action = "resume_missing_only"
     else:
         action = "check_arguments"
-    from json import dumps
+    from .progress import failure_key
 
-    signature = sha(dumps([name, args or {}, error[:220], p.rev], sort_keys=True))
+    signature = failure_key(j, name, args, error, cause)
     attempts = j.setdefault("failedAttempts", {})
     attempts[signature] = attempts.get(signature, 0) + 1
     from .safety import ScopeDenied, ToolUnavailable
@@ -448,7 +470,7 @@ def recovery(p, j, name, error, args=None, *, cause=None):
             else "inspect_alternative_or_stop"
         )
     elif attempts[signature] > 1:
-        action = "use_current_plan" if state.token else "inspect_alternative_or_stop"
+        action = "inspect_alternative_or_stop"
     return dict(
         action=action,
         failedTool=name,

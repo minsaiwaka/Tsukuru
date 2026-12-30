@@ -130,17 +130,48 @@ def excerpt(text, query, size=600):
     return spans[order[0] if order else 0]
 
 
+def locate(key, query):
+    """Find literal keys or question spans for qualified attributes."""
+    key = unicodedata.normalize("NFKC", key).casefold()
+    q = unicodedata.normalize("NFKC", query).casefold()
+    pos = q.find(key)
+    if pos >= 0:
+        return pos
+    for suffix, question in (
+        ("姓名", "名字|姓名|名叫|叫什么|叫啥"),
+        ("名字", "名字|姓名|名叫|叫什么|叫啥"),
+        ("名称", "名称|名字|叫什么"),
+        ("地点", "地点|哪里|哪儿|何处"),
+        ("编号", "编号|几号|多少号"),
+    ):
+        if key.endswith(suffix) and len(key) > len(suffix):
+            for match in re.finditer(re.escape(key[: -len(suffix)]), q):
+                if re.match(
+                    r"(?:的|最终|最后|现在|是|在|确认的|定的|叫|叫做|什么){0,5}(?:"
+                    + question
+                    + r")",
+                    q[match.end() :],
+                ):
+                    return match.start()
+    return -1
+
+
+def requested_decisions(values, query):
+    selected = []
+    for item in values:
+        pos = locate(item["key"], query)
+        if pos >= 0:
+            selected.append(dict(item, questionOffset=pos))
+    return sorted(selected, key=lambda v: v["questionOffset"])
+
+
 def select_decisions(values, query, limit=16):
     """Prefer explicit references, then relevant facts and recent confirmations."""
     rows = list(values)
     if len(rows) <= limit:
         return rows
     q = unicodedata.normalize("NFKC", query).casefold()
-    exact = [
-        i
-        for i in reversed(range(len(rows)))
-        if unicodedata.normalize("NFKC", rows[i]["key"]).casefold() in q
-    ]
+    exact = [i for i in reversed(range(len(rows))) if locate(rows[i]["key"], q) >= 0]
     matches = rank(query, [v["key"] + " " + v["value"] for v in rows]) if q else []
     chosen = list(dict.fromkeys([*exact, *matches, *reversed(range(len(rows)))]))[
         :limit

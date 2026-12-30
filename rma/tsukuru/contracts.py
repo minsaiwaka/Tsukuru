@@ -121,6 +121,9 @@ def stat_value(part, current, direction):
     if revision:
         part = "=" + revision[1]
     part = re.sub(r"^\s*降(?=\s*\d{1,8}\s*点)", "降低", part)
+    from .intent import corrected
+
+    part = corrected(part)
     if CORRECTION.search(part):
         latest = CORRECTION.split(part)[-1].strip(" ,:。")
         if re.fullmatch(r"\d{1,8}点?", latest):
@@ -232,7 +235,8 @@ def branch(p, q):
         return
     if "达到或超过" in q and op not in {"低于", "小于", "不足"}:
         return
-    applies = COMPARISONS[op](current, int(limit)) and current != int(value)
+    matched = COMPARISONS[op](current, int(limit))
+    applies = matched and current != int(value)
     return dict(
         id=int(eid),
         field=STAT_KEYS[index],
@@ -241,6 +245,7 @@ def branch(p, q):
         threshold=int(limit),
         target=int(value),
         apply=applies,
+        matched=matched,
     )
 
 
@@ -291,7 +296,9 @@ def attribute_pairs(q, stats):
 
 def enemy_contract(p, q):
     # Isolate explicit assignment syntax from introductory field lists.
-    q = q.replace("调整至", "调至")
+    from .intent import bind_values
+
+    q = bind_values(q.replace("调整至", "调至"))
     heading = re.fullmatch(
         r"(?:只|仅)?(?:修改|调整|设置)(敌人\s*\d+)的?([^。;:]+)[。;:](.+)", q
     )

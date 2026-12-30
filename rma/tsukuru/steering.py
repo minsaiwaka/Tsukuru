@@ -50,6 +50,7 @@ def replan(turn):
         "repairProgress",
     ):
         j.pop(stale, None)
+    j["operations"] = {}
     j["steered"] = True
     j["repairs"] = []
     j.pop("correction", None)
@@ -181,6 +182,10 @@ def replan(turn):
                     *j.get("work", []),
                     *[r for r in rows if r not in j.get("work", [])],
                 ]
+                refinement["requestedEffects"] = [
+                    *old.get("requestedEffects", []),
+                    *refinement.get("requestedEffects", []),
+                ]
                 for v in old.get("matches", []):
                     if v not in refinement["matches"]:
                         refinement["matches"].append(v)
@@ -198,6 +203,9 @@ def replan(turn):
     if j["readOnly"]:
         j["work"] = [r for r in j.get("work", []) if not restricted(r["tool"])]
     j["understanding"]["readOnly"] = j["readOnly"]
+    from .objectives import start
+
+    start(turn, revise=True)
     turn.align_tools()
     # Replace stale target and tool names in the system payload on steering.
     system = j["messages"][0]["content"]

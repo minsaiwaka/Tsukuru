@@ -12,7 +12,7 @@ METHOD = re.compile(
     r"方法|操作步骤|怎么(?:样)?(?:改|调|设|修)|如何|怎样|how (?:can i|do i|to)\b", re.I
 )
 EXTRA = re.compile(
-    r"假设|假如|如果|原因|为什么|为何|(?<!不)绕路|(?<!不)绕行|几条|备选|替代|分别走|对比|策略|差多少|"
+    r"假设|假如|如果|原因|为什么|为何|(?<!不)绕路|(?<!不)绕行|几条|备选|替代|分别走|对比|策略|差多少|相差|差距|差值|绝对差|总和|之和|合计|平均|多少倍|比率|占比|百分|"
     r"说明理由|推测|剧情|评价|润色|翻译|建议|技能|掉落|脚本|插件|全工程检查|奖励|分支|"
     r"表格|格式|json|只给数字|逐条列出|引用位置|引用在哪|哪里用|每一处|why|explain|compare",
     re.I,
@@ -55,9 +55,9 @@ def transfer_lines(p, event, points, method):
                 f"目标地图 M{mid} 不存在，传送落点 ({x}, {y}) 的范围和通行性无法核实。"
             )
         elif hit["status"] == "clear":
-            value = f"目标地图 M{mid}，传送落点 ({x}, {y}) 通过静态检查。"
+            value = f"目标地图 M{mid} 存在，传送落点 ({x}, {y}) 通过静态检查。"
         else:
-            value = f"目标地图 M{mid}，传送落点 ({x}, {y}) 未通过静态检查。"
+            value = f"目标地图 M{mid} 存在，传送落点 ({x}, {y}) 未通过静态检查。"
         lines.append(title + "。\n" + value)
     if not lines:
         return
@@ -172,10 +172,20 @@ def read_report(p, job):
         return
     query = words(job.get("activeText", job["text"]))
     method = bool(METHOD.search(query))
-    if re.search(
-        "事件编号|在哪一|哪一格|位置坐标|原本坐标|触发条件|详细步骤|为什么", query
-    ):
+    if re.search("事件编号|在哪一|哪一格|原本坐标|触发条件|详细步骤|为什么", query):
         return
+    # A question about taking an existing exit is answered from its
+    # actual command. A hypothetical edit still needs an explanation.
+    simple_destination = (
+        all(row.get("transfer") for row in work)
+        and re.search(r"目的地|去哪|通向|通到|到哪|目标地图|去向|落点|传送", query)
+        and not re.search(
+            r"改变|修改|换|改成|设为|新建|移到|挪|修好|修复|[()]\s*\d|变量|开关|条件|假设|举例|比较|步骤|路线|分支|为什么|原因|建议|路径|如果.{0,16}(?:改|调|设|移)",
+            query,
+        )
+    )
+    if simple_destination:
+        query = re.sub(r"如果|假如", "", query)
     if EXTRA.search(query) or (method and not any(row.get("transfer") for row in work)):
         return
     if (
@@ -256,20 +266,63 @@ def read_report(p, job):
                 lines.extend(report)
             else:
                 blocks = list(dialogue_blocks(event))
-                if len(blocks) != 1 or not re.search(
-                    "对话|台词|说|原文|对白|原话|原句|逐字|抄录|抄出来", query
-                ):
-                    return
+                want_line = re.search(
+                    "对话|台词|说|原文|对白|原话|原句|首句|第一句|逐字|抄录|抄出来",
+                    query,
+                )
                 location = ""
                 if re.search("地图名|哪张图|坐标|格子|位置|定位|在哪", query):
                     title = p.map(a["mapId"]).get("displayName", "")
                     location = f" · {title} ({event['x']}, {event['y']})"
+                if want_line and len(blocks) == 1:
+                    location += f" · 「{blocks[0]['text']}」"
+                elif (
+                    want_line
+                    or not location
+                    or not re.fullmatch(
+                        r"[^？?，,。；;]{0,32}(?:位置|坐标)[？?。]*(?:[，,]列出横纵坐标[。]?)?",
+                        query,
+                    )
+                ):
+                    return
                 lines.append(
-                    f"{event['name']} · M{a['mapId']} E{a['eventId']}{location} · 「{blocks[0]['text']}」"
+                    f"{event['name']} · M{a['mapId']} E{a['eventId']}{location}"
                 )
         else:
             return
     return "\n".join(dict.fromkeys(lines))
+
+
+def condition_report(p, job):
+    """Describe an unchanged branch only from a current, verified observation."""
+    from .contracts import COMPARISONS
+
+    rule = job["understanding"]["condition"]
+    if rule.get("apply"):
+        return
+    key, attribute = rule["id"], rule["field"]
+    for receipt in reversed(job.get("evidence", [])):
+        if (
+            receipt["revision"] != p.rev
+            or receipt.get("error")
+            or receipt["tool"] != "database"
+        ):
+            continue
+        for row in receipt.get("fact", {}).get("attributes", []):
+            if row["id"] != key:
+                continue
+            value = row["values"].get(attribute)
+            if value != rule["current"]:
+                return
+            cond = rule["operator"]
+            threshold = rule["threshold"]
+            if COMPARISONS[cond](value, threshold):
+                if value != rule["target"]:
+                    return
+                reason = "已是目标值"
+            else:
+                reason = f"不满足「{cond} {threshold}」"
+            return f"敌人 {key} · {attribute} {value}，{reason}，保持原值。"
 
 
 def recall_report(job):
@@ -289,7 +342,9 @@ def recall_report(job):
         q,
     ):
         return
-    entries = sorted(job["sessionFacts"], key=lambda v: q.index(v["key"]))
+    entries = sorted(
+        job["sessionFacts"], key=lambda v: v.get("questionOffset", q.find(v["key"]))
+    )
     # Do not suppress a second unknown question, or infer a value from a key substring.
     if len(entries) != 1 + len(re.findall(r"及|、|还有|和|与|并且", q)):
         return
