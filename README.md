@@ -39,10 +39,20 @@ https://github.com/user-attachments/assets/3d2f8eed-e95a-48a1-9bce-27cf57f8618a
 
 For this short visual novel, I used Tsukuru to link story notes, revise Mina’s dialogue, lay out the title screen and check the project. A custom MV plugin lets you investigate the ticket office. What you do before ringing the bell determines which of three endings you get.
 
-| In Tsukuru | In RPG Maker MV |
-| --- | --- |
-| ![Reviewing the change to Mina’s line](docs/the-last-fare/dialogue.png) | ![Mina offers the last ticket with the revised line](docs/the-last-fare/mina.webp) |
-| ![Positioning the Start button in the title screen designer](docs/the-last-fare/design.png) | ![The finished title screen at Kiri Pier](docs/the-last-fare/title.webp) |
+<table>
+  <tr>
+    <th width="50%">Tsukuru</th>
+    <th width="50%">RPG Maker MV</th>
+  </tr>
+  <tr>
+    <td><img src="docs/the-last-fare/dialogue.png" width="640" alt="Reviewing the change to Mina’s line"></td>
+    <td><img src="docs/the-last-fare/mina.webp" width="640" alt="Mina offers the last ticket with the revised line"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/the-last-fare/design.png" width="640" alt="Positioning the Start button in the title screen designer"></td>
+    <td><img src="docs/the-last-fare/title.webp" width="640" alt="The finished title screen at Kiri Pier"></td>
+  </tr>
+</table>
 
 ---
 
