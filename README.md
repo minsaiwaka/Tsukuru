@@ -1,5 +1,17 @@
 <p align="center">
-  <strong>English</strong> &nbsp;·&nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp;·&nbsp; <a href="README.ja.md">日本語</a> &nbsp;·&nbsp; <a href="README.ko.md">한국어</a>
+  <img src="https://img.shields.io/badge/English-952f32?style=plastic" alt="English">
+  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-292f36?style=plastic" alt="简体中文"></a>
+  <a href="README.ja.md"><img src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-292f36?style=plastic" alt="日本語"></a>
+  <a href="README.ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-292f36?style=plastic" alt="한국어"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/minsaiwaka/Tsukuru/releases/latest"><img src="https://img.shields.io/badge/Download-a33236?style=plastic" alt="Download"></a>
+  <a href="docs/guide.md"><img src="https://img.shields.io/badge/Docs-292f36?style=plastic&amp;logo=readthedocs&amp;logoColor=white" alt="Docs"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/issues"><img src="https://img.shields.io/badge/Issues-292f36?style=plastic" alt="Issues"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/discussions"><img src="https://img.shields.io/badge/Discussions-292f36?style=plastic&amp;logo=github&amp;logoColor=white" alt="Discussions"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/stargazers"><img src="https://img.shields.io/github/stars/minsaiwaka/Tsukuru?style=plastic&amp;label=Stars&amp;labelColor=292f36&amp;color=535de2" alt="Stars"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/graphs/contributors"><img src="https://img.shields.io/github/contributors/minsaiwaka/Tsukuru?style=plastic&amp;label=Contributors&amp;labelColor=292f36&amp;color=444c56" alt="Contributors"></a>
 </p>
 
 <p align="center">
@@ -64,7 +76,7 @@ XP and VX Ace project creation and F12 tests require the corresponding Windows e
 
 ## Documentation
 
-[User guide](docs/guide.md) · [Python and MCP](docs/guide.md#python-312) · [Windows build](docs/windows.md) · [Validation](docs/validation.md) · [Third-party notices](rma/THIRD_PARTY_NOTICES.md)
+[User guide](docs/guide.md) · [Python and MCP](docs/guide.md#python-312) · [Windows build](docs/windows.md) · [Project checks](docs/validation.md) · [Third-party notices](rma/THIRD_PARTY_NOTICES.md)
 
 ## Feedback and discussion
 

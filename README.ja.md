@@ -1,5 +1,17 @@
 <p align="center">
-  <a href="README.md">English</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp;·&nbsp; <strong>日本語</strong> &nbsp;·&nbsp; <a href="README.ko.md">한국어</a>
+  <a href="README.md"><img src="https://img.shields.io/badge/English-292f36?style=plastic" alt="English"></a>
+  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-292f36?style=plastic" alt="简体中文"></a>
+  <img src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-952f32?style=plastic" alt="日本語">
+  <a href="README.ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-292f36?style=plastic" alt="한국어"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/minsaiwaka/Tsukuru/releases/latest"><img src="https://img.shields.io/badge/%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-a33236?style=plastic" alt="ダウンロード"></a>
+  <a href="#使い方"><img src="https://img.shields.io/badge/%E4%BD%BF%E3%81%84%E6%96%B9-292f36?style=plastic&amp;logo=readthedocs&amp;logoColor=white" alt="使い方"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/issues"><img src="https://img.shields.io/badge/%E4%B8%8D%E5%85%B7%E5%90%88%E5%A0%B1%E5%91%8A-292f36?style=plastic" alt="不具合報告"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/discussions"><img src="https://img.shields.io/badge/%E8%B3%AA%E5%95%8F%E3%83%BB%E7%9B%B8%E8%AB%87-292f36?style=plastic&amp;logo=github&amp;logoColor=white" alt="質問・相談"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/stargazers"><img src="https://img.shields.io/github/stars/minsaiwaka/Tsukuru?style=plastic&amp;label=Stars&amp;labelColor=292f36&amp;color=535de2" alt="Stars"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/graphs/contributors"><img src="https://img.shields.io/github/contributors/minsaiwaka/Tsukuru?style=plastic&amp;label=%E8%B2%A2%E7%8C%AE%E8%80%85&amp;labelColor=292f36&amp;color=444c56" alt="貢献者"></a>
 </p>
 
 <p align="center">
@@ -76,7 +88,7 @@ $py = ".\.venv\Scripts\python.exe"
 & $py rma/server.py "D:\Games\MyProject" --mcp
 ```
 
-[ビルド](docs/windows.md) · [テスト結果](docs/validation.md) · [ライセンス](rma/THIRD_PARTY_NOTICES.md)
+[ビルド](docs/windows.md) · [プロジェクトの確認](docs/validation.md) · [ライセンス](rma/THIRD_PARTY_NOTICES.md)
 
 ## ご意見・不具合の報告
 

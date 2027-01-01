@@ -1,5 +1,17 @@
 <p align="center">
-  <a href="README.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong> &nbsp;·&nbsp; <a href="README.ja.md">日本語</a> &nbsp;·&nbsp; <a href="README.ko.md">한국어</a>
+  <a href="README.md"><img src="https://img.shields.io/badge/English-292f36?style=plastic" alt="English"></a>
+  <img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-952f32?style=plastic" alt="简体中文">
+  <a href="README.ja.md"><img src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-292f36?style=plastic" alt="日本語"></a>
+  <a href="README.ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-292f36?style=plastic" alt="한국어"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/minsaiwaka/Tsukuru/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%E6%9C%80%E6%96%B0%E7%89%88-a33236?style=plastic" alt="下载最新版"></a>
+  <a href="docs/guide.zh-CN.md"><img src="https://img.shields.io/badge/%E4%BD%BF%E7%94%A8%E6%89%8B%E5%86%8C-292f36?style=plastic&amp;logo=readthedocs&amp;logoColor=white" alt="使用手册"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/issues"><img src="https://img.shields.io/badge/%E9%97%AE%E9%A2%98%E5%8F%8D%E9%A6%88-292f36?style=plastic" alt="问题反馈"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/discussions"><img src="https://img.shields.io/badge/%E5%8F%82%E4%B8%8E%E8%AE%A8%E8%AE%BA-292f36?style=plastic&amp;logo=github&amp;logoColor=white" alt="参与讨论"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/stargazers"><img src="https://img.shields.io/github/stars/minsaiwaka/Tsukuru?style=plastic&amp;label=Stars&amp;labelColor=292f36&amp;color=535de2" alt="Stars"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/graphs/contributors"><img src="https://img.shields.io/github/contributors/minsaiwaka/Tsukuru?style=plastic&amp;label=%E8%B4%A1%E7%8C%AE%E8%80%85&amp;labelColor=292f36&amp;color=444c56" alt="贡献者"></a>
 </p>
 
 <p align="center">
@@ -64,7 +76,7 @@ XP、VX Ace 的新建和 F12 试玩需要对应的 Windows 编辑器。[RGSS 数
 
 ## 文档
 
-[使用手册](docs/guide.zh-CN.md) · [制作案例与官方资料](docs/design.md) · [模型设置](rma/多模态与平台.md) · [Windows 构建](docs/windows.md) · [验证记录](docs/validation.md) · [第三方许可](rma/THIRD_PARTY_NOTICES.md)
+[使用手册](docs/guide.zh-CN.md) · [制作案例与官方资料](docs/design.md) · [模型设置](rma/多模态与平台.md) · [Windows 构建](docs/windows.md) · [工程检查](docs/validation.md) · [第三方许可](rma/THIRD_PARTY_NOTICES.md)
 
 ## 反馈与讨论
 

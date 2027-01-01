@@ -51,14 +51,14 @@
 
 - Ask about different events in the same turn, combine a route check with a transfer edit, and refer back to a previous task when its sources are still current.
 - For a specified transfer or enemy stat, the agent checks the requested target against the draft. Stat edits preserve the rest of the enemy record.
-- Incorrect claims about routes, landings and values trigger a correction. A change of target discards superseded drafts from the current turn. [Validation results](docs/validation.md)
+- Incorrect claims about routes, landings and values trigger a correction. A change of target discards superseded drafts from the current turn.
 
 ## 0.11.3-r2 · Preview
 
 - Ask about multiple events in order, including cross-map IDs. Follow up with “the second one” or specify a page. An unavailable event stays unresolved.
 - Preview several dialogue edits together, stage the batch and undo it in one step. Compare basic battles across levels using a specified class, enemy and trial count.
 - Model turns gather scoped project evidence before answering. After an edit, checks use the current draft. Multi-domain tool selection, in-flight corrections and long conversations keep tool calls paired with results.
-- Sprite Forge remains optional. [Agent verification](docs/validation.md)
+- Sprite Forge remains optional.
 
 ## 0.11.3 · Preview
 
@@ -67,7 +67,7 @@
 - Pending sheets now appear in the character picker. A sheet and its NPC can be staged and undone together.
 - Agent tools are task-specific. MCP clients can opt in with `--mcp --sprite-forge`.
 
-[Guide](docs/guide.md#optional-sprite-forge) · [Validation](docs/validation.md) · [Credits](rma/THIRD_PARTY_NOTICES.md)
+[Guide](docs/guide.md#optional-sprite-forge) · [Credits](rma/THIRD_PARTY_NOTICES.md)
 
 ## 0.11.1 · Preview
 
@@ -76,7 +76,7 @@
 - Load tools by task and request extra definitions on demand. Track subtasks, detect repeated results, block draft writes on read-only requests and verify the specified event and revision.
 - Added CLI `--ask` and MCP `ask_project`.
 
-[User guide](docs/guide.md) · [Validation](docs/validation.md) · [Source credits](rma/THIRD_PARTY_NOTICES.md)
+[User guide](docs/guide.md) · [Source credits](rma/THIRD_PARTY_NOTICES.md)
 
 ## 0.11.0 · Preview
 
@@ -85,7 +85,7 @@
 - MV route tests now accept `expectedPosition` for map and coordinate checks. Event readback includes entries after the first 150 and retains start records across map loads. Static paths avoid using touch transfers as conversation tiles.
 - Run `--transfers` from the CLI or `review_transfers` in plans, agent tasks and MCP. Fixed a crash when restoring a draft after external changes.
 
-[User guide](docs/guide.md) · [Validation](docs/validation.md)
+[User guide](docs/guide.md)
 
 ## 0.10.1 · Preview
 
@@ -95,7 +95,7 @@
 - Review different values filed under linked aliases together. Preserve the earlier source and revision.
 - Read MV variables beyond #300 and active switches beyond the previous limit. Match MV and MZ remainder signs and currency and item limits in event analysis.
 
-[User guide](docs/guide.md) · [Test results](docs/validation.md)
+[User guide](docs/guide.md)
 
 ## 0.10.0 · Preview
 
@@ -103,7 +103,7 @@
 - Bound stage acceptance to actual results, maps and revisions. Added checked writes, per-project fact history, conflict review, synonyms and retrieval of feedback and playtest observations.
 - Added bounded event-state exploration, branch traces, cycle detection, repeat reward checks, alternative routes and layout and pacing reports.
 - Added seeded MV/MZ duel trials with win intervals, turn percentiles and purchase estimates. MV tests launch independent copies, retry failed runs and check game state.
-- The new desktop has a Simplified Chinese interface. The former browser UI, web extensions and media generation panel remain in v0.9.0. Finish outstanding tasks there before upgrading. See [test coverage](docs/validation.md).
+- The new desktop has a Simplified Chinese interface. The former browser UI, web extensions and media generation panel remain in v0.9.0. Finish outstanding tasks there before upgrading.
 
 ## 0.9.0
 
@@ -127,7 +127,7 @@
 
 Tsukuru can now create, save and reopen projects in the Windows editions of RPG Maker XP and VX Ace. It can edit map tiles and events, then launch a test copy with **F12**.
 
-Both editors passed the NPC dialogue check. In VX Ace, the agent also corrected the impassable starting terrain. The packaged Windows app repeated both playtests. [Verification details](docs/rgss.md)
+Fixed an impassable starting tile in VX Ace. [XP and VX Ace guide](docs/rgss.md)
 
 ## 0.7.0
 
@@ -153,9 +153,7 @@ Both editors passed the NPC dialogue check. In VX Ace, the agent also corrected 
 
 ### Known issues
 
-The latest full quest run on the furnished map stopped during interaction checks. The earlier route passed on a simpler layout. The updated facing check still needs a complete MV run. Custom battle menus and some scripted movement may require manual play.
-
-We tested the editor and runtime with RPG Maker MV 1.6.1 on Windows. MZ tests covered project files only.
+Custom battle menus and scripted movement may require manual play.
 
 ## 0.6.0
 

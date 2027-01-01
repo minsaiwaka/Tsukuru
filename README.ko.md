@@ -1,5 +1,17 @@
 <p align="center">
-  <a href="README.md">English</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp;·&nbsp; <a href="README.ja.md">日本語</a> &nbsp;·&nbsp; <strong>한국어</strong>
+  <a href="README.md"><img src="https://img.shields.io/badge/English-292f36?style=plastic" alt="English"></a>
+  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-292f36?style=plastic" alt="简体中文"></a>
+  <a href="README.ja.md"><img src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-292f36?style=plastic" alt="日本語"></a>
+  <img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-952f32?style=plastic" alt="한국어">
+</p>
+
+<p align="center">
+  <a href="https://github.com/minsaiwaka/Tsukuru/releases/latest"><img src="https://img.shields.io/badge/%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84%20%EB%B0%9B%EA%B8%B0-a33236?style=plastic" alt="최신 버전 받기"></a>
+  <a href="#시작하기"><img src="https://img.shields.io/badge/%EC%8B%9C%EC%9E%91%ED%95%98%EA%B8%B0-292f36?style=plastic&amp;logo=readthedocs&amp;logoColor=white" alt="시작하기"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/issues"><img src="https://img.shields.io/badge/%EB%B2%84%EA%B7%B8%20%EC%A0%9C%EB%B3%B4-292f36?style=plastic" alt="버그 제보"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/discussions"><img src="https://img.shields.io/badge/%EC%BB%A4%EB%AE%A4%EB%8B%88%ED%8B%B0-292f36?style=plastic&amp;logo=github&amp;logoColor=white" alt="커뮤니티"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/stargazers"><img src="https://img.shields.io/github/stars/minsaiwaka/Tsukuru?style=plastic&amp;label=Stars&amp;labelColor=292f36&amp;color=535de2" alt="Stars"></a>
+  <a href="https://github.com/minsaiwaka/Tsukuru/graphs/contributors"><img src="https://img.shields.io/github/contributors/minsaiwaka/Tsukuru?style=plastic&amp;label=%EA%B8%B0%EC%97%AC%EC%9E%90&amp;labelColor=292f36&amp;color=444c56" alt="기여자"></a>
 </p>
 
 <p align="center">
@@ -76,7 +88,7 @@ $py = ".\.venv\Scripts\python.exe"
 & $py rma/server.py "D:\Games\MyProject" --mcp
 ```
 
-[빌드](docs/windows.md) · [테스트 기록](docs/validation.md) · [라이선스](rma/THIRD_PARTY_NOTICES.md)
+[빌드](docs/windows.md) · [프로젝트 점검](docs/validation.md) · [라이선스](rma/THIRD_PARTY_NOTICES.md)
 
 ## 의견과 버그 제보
 

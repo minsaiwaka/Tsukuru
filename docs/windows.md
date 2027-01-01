@@ -1,6 +1,6 @@
 # Windows x64
 
-[中文说明](../README.zh-CN.md) · [English](../README.md) · [测试记录](validation.md)
+[中文说明](../README.zh-CN.md) · [English](../README.md) · [工程检查](validation.md)
 
 ## 运行发行版
 

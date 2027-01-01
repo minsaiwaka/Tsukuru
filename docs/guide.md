@@ -52,7 +52,7 @@ For MV and MZ, open **Studio → Sprite Forge** or select **Forge** in the NPC e
 
 ## Connecting a model
 
-Open **Models**, choose a provider and enter the model ID. Local servers use a full endpoint URL. For tool use, choose a model with function calling and leave **Chat only** off. The response language is independent of the interface language.
+Open **Models**, choose a provider and enter the model ID. Local servers use a full endpoint URL. For tool use, choose a model with function calling and leave **Chat only** off. The interface supports English, Simplified Chinese and Korean. You can choose the reply language separately.
 
 Model tasks send your prompt, relevant project context, history and tool results to the selected provider. Optional embedding search sends the query and note excerpts to its endpoint. Use **Standard** to grant playtest or plugin permissions for the current chat.
 
@@ -98,7 +98,7 @@ Analyze four tile planes, shadows and regions in MV/MZ. The layout report counts
 
 The event interpreter tracks conditions, choices, switches, variables, items, gold, common events and battle outcomes. The default is three visits, capped at eight visits and 128 traces. Repeated rewards, loops and unresolved commands are listed with their traces.
 
-For an MV project, open **Project checks → Test routes** and select events for independent runs. On Windows, MV tests start local runtime copies. Run only trusted projects. The copies execute the game's scripts and plugins. Each route starts a new game, and the desktop retries a failed route once. For a project with two reward events, enter the following in **Test routes → Custom routes (JSON)**.
+For an MV project, open **Project checks → Test routes** and select events for independent runs. On Windows, MV tests start local runtime copies. Run only trusted projects. The copies execute the game's scripts and plugins. Each route starts a new game. If an OS error occurs, the game fails to respond or the game state expires, Tsukuru retries once in a fresh copy. A choice or outcome mismatch stops that route. For a project with two reward events, enter the following in **Test routes → Custom routes (JSON)**.
 
 ```json
 [
@@ -107,7 +107,7 @@ For an MV project, open **Project checks → Test routes** and select events for
 ]
 ```
 
-Supply up to eight routes with 1–16 steps each. Use `choices` for zero-based option indices, `switchesOn` for required switches and `expectedVariables` for numeric variable values.
+Supply up to eight routes with 1–16 steps each. Use `choiceText` for one option’s exact text or `choices` for an ordered list of nested option labels. In `choices`, numeric indices start at 0 and `-2` means cancel. Use `switchesOn` for required switches and `expectedVariables` for numeric variable values.
 
 Set `expectedPosition` to the map ID, X and Y expected when control returns to the player. This example checks both legs of a round trip.
 
@@ -149,4 +149,4 @@ $py = ".\.venv\Scripts\python.exe"
 & $py rma/server.py "D:\Games\MyProject" --mcp
 ```
 
-[Build and test](windows.md) · [Design examples and references](design.md) · [Component notices](../rma/THIRD_PARTY_NOTICES.md)
+[Build and test](windows.md) · [Project checks](validation.md) · [Design examples and references](design.md) · [Component notices](../rma/THIRD_PARTY_NOTICES.md)
