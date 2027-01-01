@@ -100,12 +100,6 @@ NEW = [
         "在 RPG Maker XP 或 VX Ace 副本运行 F12 并读取指定 NPC 台词。",
         {"eventId": pos},
     ),
-    definition(
-        "playtest_routes",
-        "routes 每项为 {steps:[{mapId,eventId,page,choices,expectedGold,expectedPosition,switchesOn,expectedVariables}]}，只必填 mapId 和 eventId。expectedPosition 为交还操作权后的 [地图编号,x,y]。分副本模拟输入、重试和核对回执。",
-        {"routes": arr, "retries": {"type": "integer", "minimum": 0, "maximum": 2}},
-        ["routes"],
-    ),
 ]
 SESSION = [
     definition(
@@ -183,7 +177,19 @@ def editing(name):
 
 
 def registry(p, session=False, live=False):
-    defs = resource("resources/tools.json") + NEW + definitions(p.info())
+    from .playcheck import route_tools
+    from .artwork import inspector
+    from .game_ui import reader
+    from .plugin_author import definitions as plugin_tools
+
+    defs = (
+        resource("resources/tools.json")
+        + NEW
+        + definitions(p.info())
+        + route_tools()
+        + plugin_tools()
+        + [inspector(), reader()]
+    )
     defs = [
         dict(
             r,
@@ -224,6 +230,14 @@ def registry(p, session=False, live=False):
 
 
 def validate(rule, v):
+    if "anyOf" in rule:
+        for option in rule["anyOf"]:
+            try:
+                validate(option, v)
+                return
+            except ValueError:
+                pass
+        raise ValueError("参数类型或取值不匹配。")
     kind = rule.get("type")
     if not kind:
         return
@@ -334,25 +348,9 @@ def assets(p, name, a):
             count=len(rows), rows=rows[:80], issueCount=len(issues), issues=issues
         )
     if name == "plugins":
-        enabled = []
-        issues = []
-        if "js/plugins.js" in p.files:
-            src = p.original("js/plugins.js").decode("utf-8-sig")
-            try:
-                plugins = json.loads(
-                    src.split("$plugins", 1)[1].split("=", 1)[1].strip().rstrip(";")
-                )
-                for v in plugins:
-                    if v.get("status"):
-                        key = v["name"]
-                        if key in enabled:
-                            issues.append("重复 " + key)
-                        if not child(p.root, "js/plugins/" + key + ".js").is_file():
-                            issues.append("缺失 " + key)
-                        enabled.append(key)
-            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-                issues.append("插件清单无法静态解析。")
-        return dict(enabled=enabled, issues=issues)
+        from .plugins import inspect
+
+        return inspect(p, a)
     groups = ["Graphics", "Audio"] if p.legacy else ["img", "audio", "movies"]
     paths = (
         [
@@ -401,6 +399,14 @@ def assets(p, name, a):
 
 
 def tool(p, name, a):
+    if name == "inspect_game_ui":
+        from .game_ui import inspect_layout
+
+        return inspect_layout(p, a)
+    if name == "inspect_art":
+        from .artwork import analyze_assets
+
+        return analyze_assets(p, a)
     if editing(name):
         return p.stage(name, a)
     if name == "sprite_report":

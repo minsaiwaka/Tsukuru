@@ -701,7 +701,9 @@ class Workspace:
                 verification="草稿",
                 delivery="草稿",
                 content=f"已更新 {len(edits)} 处对白。"
-                if self.language != "en"
+                if self.language not in ("en", "ko")
+                else f"대사 {len(edits)}곳을 수정했습니다."
+                if self.language == "ko"
                 else f"Updated {len(edits)} dialogue blocks.",
             )
             await self.record(
@@ -711,8 +713,31 @@ class Workspace:
             )
         elif op == "manual":
             method = b["method"]
+            from .plugin_author import TOOLS
+
+            if method in TOOLS:
+                from .catalog import validate
+                from .plugin_author import definitions
+
+                check(
+                    b.get("allowPlugin") is True and not b.get("readOnly"),
+                    "插件需要单独授权。",
+                )
+                validate(
+                    next(
+                        row["parameters"]
+                        for row in definitions()
+                        if row["name"] == method
+                    ),
+                    {
+                        k: v
+                        for k, v in b["args"].items()
+                        if not (k == "_images" and method == "draft_game_ui")
+                    },
+                )
             check(
-                method in ("draft_event", "revise_dialogue", "import_sprite"),
+                method in ("draft_event", "revise_dialogue", "import_sprite")
+                or method in TOOLS,
                 "不支持此操作。",
             )
             entry = dict(taskId=uid(), name=method, args=b["args"])

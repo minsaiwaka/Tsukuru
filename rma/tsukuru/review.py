@@ -27,12 +27,61 @@ def goal_met(p, g):
         return False
 
 
+def check_dialogue_delta(original, candidate, a):
+    """Only the selected text may change, even in a mixed batch."""
+    mid, eid = a["mapId"], a["eventId"]
+    before, after = (p.event(mid, eid)["pages"] for p in (original, candidate))
+    page = a["page"] - 1
+    check(
+        len(before) == len(after)
+        and before[:page] + before[page + 1 :] == after[:page] + after[page + 1 :],
+        "其他事件页发生变化，已撤回此次操作。",
+    )
+
+    def masked(pg):
+        lines = pg["list"]
+        n = a["line"] - 1
+        if lines[n]["code"] == 101:
+            n += 1
+            end = n
+            while end < len(lines) and lines[end]["code"] == 401:
+                end += 1
+        else:
+            check(lines[n]["code"] == 401, "目标对白行已失效。")
+            end = n + 1
+        return {**pg, "list": lines[:n] + lines[end:]}
+
+    left, right = masked(before[page]), masked(after[page])
+    if left != right:
+        from itertools import zip_longest
+
+        index = next(
+            (
+                i
+                for i, (x, y) in enumerate(zip_longest(left["list"], right["list"]), 1)
+                if x != y
+            ),
+            None,
+        )
+        location = f"第 {index} 条非目标指令" if index else "事件页设置"
+        raise ValueError(
+            f"M{mid} E{eid} P{page + 1} · {location}发生变化，已撤回此次操作。"
+        )
+
+
 def check_goal(p, g):
     k = g["kind"]
     mid = g.get("mapId")
     eid = g.get("eventId")
     if k == "file":
         return g["file"] in p.assets and bool(p.assets[g["file"]])
+    if k == "plugin_command":
+        from .plugins import command_lines
+
+        seq = p.event(mid, eid)["pages"][g["page"] - 1]["list"]
+        i = g["line"] - 1
+        expected = command_lines(p, g, seq[i]["indent"])
+        return seq[i : i + len(expected)] == expected
     if k == "world":
         return (
             p.title == g["title"] and p.start == g["start"] and len(p.maps) == g["maps"]
@@ -257,9 +306,24 @@ def receipt(name, args, r, p):
     if name in ("live_quest", "playtest_routes", "rgss_playtest") and not r.get(
         "verified"
     ):
-        bad = "缺少实机回执"
+        bad = bad or "缺少实机回执"
     if name == "battle_trials" and r.get("timeouts"):
         bad = "存在超时战斗"
+    if name in ("live_quest", "playtest_routes") and not bad:
+        from .playcheck import audit_result
+
+        try:
+            evidence = audit_result(p, args, r)
+            return dict(
+                tool=name,
+                args=args,
+                revision=p.rev,
+                passed=True,
+                reason="",
+                playback=evidence,
+            )
+        except (ValueError, TypeError, IndexError, KeyError, AttributeError) as exc:
+            bad = str(exc) or "实机回执不完整。"
     return dict(
         tool=name, args=args, revision=p.rev, passed=not bad, reason=str(bad)[:220]
     )

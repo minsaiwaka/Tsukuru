@@ -18,7 +18,7 @@
  var originalCatch=SceneManager.catchException;
  SceneManager.catchException=function(e){error=String(e.stack||e).slice(0,600);originalCatch.apply(this,arguments)};
  var publishFailures=0,seen='',eventPages={},result='ready';
- // Observe actual calls. Never read event text, formulas or plugin arguments.
+ // Only expose the current choice labels, never dialogue, formulas or scripts.
  var trace=[],starts=[],seq=0;
  function record(fn,fields){
   var item={seq:++seq,frame:window.Graphics?Graphics.frameCount:0,map:window.$gameMap?$gameMap._mapId:0,fn:fn};
@@ -182,12 +182,47 @@
    if(w&&w.visible&&w.active&&w.isOpen()&&typeof w.processOk==='function')return {name:names[i],w:w}
   }
  }
+ // A new list can reuse the same Window_ChoiceList, even with identical labels.
+ var choiceEpoch=0,taken=null;
+ var setChoices=Game_Message.prototype.setChoices;
+ Game_Message.prototype.setChoices=function(){
+  choiceEpoch++;
+  return setChoices.apply(this,arguments)
+ };
+ var setCallback=Game_Message.prototype.setChoiceCallback;
+ Game_Message.prototype.setChoiceCallback=function(fn){
+  var epoch=choiceEpoch;
+  if(typeof fn!=='function')return setCallback.apply(this,arguments);
+  return setCallback.call(this,function(index){
+   var out=fn.apply(this,arguments);
+   taken={epoch:epoch,index:index,request:seen};
+   return out
+  })
+ };
  function windowInfo(v){
   if(!v)return null;
   var w=v.w;
-  return {name:v.name,index:w.index(),options:(w._list||w._data||[]).slice(0,48).map(function(o,i){
-   return {index:i,id:o&&o.id,symbol:o&&o.symbol,enabled:o&&o.enabled}
+  var choice=v.name==='_choiceWindow';
+  var out={name:v.name,index:w.index(),options:(w._list||w._data||[]).slice(0,48).map(function(o,i){
+   var item={index:i,id:o&&o.id,symbol:o&&o.symbol,enabled:o&&o.enabled};
+   if(choice){
+    var label=w.commandName(i);
+    if(typeof label==='string'&&label.length<=256)item.label=label;
+    item.enabled=!!w.isCommandEnabled(i);
+   }
+   return item
   }),count:w.maxItems()};
+  if(choice){
+   out.epoch=choiceEpoch;
+   out.cancel=w.isCancelEnabled()?$gameMessage.choiceCancelType():-1;
+  }
+  return out
+ }
+ function sameMenu(win,expected){
+  if(!win||win.name!=='_choiceWindow'||!expected)return false;
+  var now=windowInfo(win);
+  return now.epoch===expected.epoch && now.cancel===expected.cancel &&
+   now.count===expected.count && JSON.stringify(now.options)===JSON.stringify(expected.options)
  }
  function measure(x,y){
   var m=$gameMap;
@@ -247,6 +282,18 @@
     win.w.selectSymbol('newGame');
     if(win.w.currentSymbol()!=='newGame')throw Error('newGame unavailable');
     win.w.processOk();
+   }else if(op==='choose'){
+    if(!(s instanceof Scene_Map)||!sameMenu(win,command.menu))throw Error('choice_changed');
+    if(command.index===-2){
+     if(!win.w.isCancelEnabled())throw Error('cancel_disabled');
+     win.w.processCancel();
+    }else{
+     if(!(command.index>=0&&command.index<win.w.maxItems()))throw Error('option unavailable');
+     win.w.select(command.index);
+     if(!sameMenu(currentWindow(s),command.menu))throw Error('choice_changed');
+     if(win.w.index()!==command.index||!win.w.isCurrentItemEnabled())throw Error('option disabled');
+     win.w.processOk();
+    }
    }else if(op==='select'){
     if(!win)return;
     if(!command.window||command.window!==win.name)throw Error('window mismatch '+win.name);
@@ -255,6 +302,11 @@
     win.w.select(i);
     if(!win.w.isCurrentItemEnabled())throw Error('option disabled');
     win.w.processOk();
+   }else if(op==='talk'||op==='next_line'){
+    if(!(s instanceof Scene_Map)||win)throw Error('unexpected_window');
+    if(op==='next_line'&&!(msg&&msg.pause))throw Error('dialogue_changed');
+    if(op==='talk'&&(!hero.canMove()||hero.isMoving()||map.isEventRunning()))throw Error('not_ready');
+    press('ok');
    }else if(op==='ok'||op==='cancel'){
     if(op==='ok'&&s instanceof Scene_Map&&(!hero.canMove()||hero.isMoving())&&!win&&!(msg&&msg.pause))return;
     press(op);
@@ -284,15 +336,22 @@
     }
     try{commandTick(scene,hero,map)}catch(e){result='invalid';note=String(e).slice(0,180)}
     info.window=windowInfo(currentWindow(scene));
+    info.choiceTaken=taken;
     info.messagePaused=!!(scene._messageWindow&&scene._messageWindow.pause);
     info.probe=probe;info.note=note;info.pid=process.pid;
     info.gold=window.$gameParty?$gameParty.gold():0;
+    info.items=window.$gameParty?$gameParty._items:{};
+    info.actors=window.$gameParty?$gameParty._actors:[];
+    info.selfSwitches=window.$gameSelfSwitches?Object.keys($gameSelfSwitches._data).filter(function(k){
+     return $gameSelfSwitches._data[k]
+    }).map(function(k){return k.replace(/,/g,'/')}):[];
     info.hp=window.$gameParty&&$gameParty.leader()?$gameParty.leader().hp:null;
    }
    if(hero&&map&&map.mapId()&&window.$dataMap){
     info.mapId=map.mapId(); info.x=hero.x;info.y=hero.y;info.dir=hero.direction();info.moving=hero.isMoving();info.eventRunning=map.isEventRunning();
     info.events=map.events().map(function(e){return [e.eventId(),e.x,e.y,e._pageIndex+1]});
     info.switches=[];var arr=$gameSwitches._data||[];
+    info.switchCount=$dataSystem.switches.length-1;
     for(var i=1;i<arr.length;i++){if(arr[i])info.switches.push(i)}
     info.variables={};var vs=$gameVariables._data||[];
     info.variableCount=$dataSystem.variables.length-1;info.nonNumeric=[];
@@ -303,7 +362,7 @@
     }
     if(active&&scene instanceof Scene_Map){
      if(result==='moving'&&Date.now()-last>14000){queue=[];result='timed_out'}
-     if(result==='moving'&&queue.length===0&&map.isEventRunning()&&!hero.isTransferring()&&!hero.isMoving()&&command==null&&steps.length&&Date.now()>=next&&scene instanceof Scene_Map&&scene._messageWindow&&scene._messageWindow.pause)result='triggered';
+     if(result==='moving'&&map.isEventRunning()&&!hero.isTransferring()&&!hero.isMoving()&&command==null&&steps.length&&Date.now()>=next&&(info.messagePaused||info.window)){queue=[];result='triggered'}
      if(result==='moving'&&!hero.isMoving()&&!hero.isTransferring()&&hero.canMove()&&Date.now()>=next){
       if(queue.length===0){result='finished'}
       else{

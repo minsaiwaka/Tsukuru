@@ -185,7 +185,19 @@ class Player:
                     await asyncio.to_thread(self.process.wait, 4)
             self.process = None
         if self.tmp:
-            self.tmp.cleanup()
+            # On Windows the renderer can keep its profile locked after NW.js exits.
+            # Reap this disposable copy before another route claims its resources.
+            for delay in (0, 0.1, 0.25, 0.5, 1.0, 1.5):
+                if delay:
+                    await asyncio.sleep(delay)
+                try:
+                    await asyncio.to_thread(self.tmp.cleanup)
+                    if not Path(self.tmp.name).exists():
+                        break
+                except PermissionError:
+                    continue
+            else:
+                raise ValueError("试玩进程已关闭，临时文件仍被占用。")
             self.tmp = None
 
     def prepare(self, p):
@@ -216,6 +228,10 @@ class Player:
         for rel, data in p.outputs().items():
             if rel.startswith(("data/", "img/")):
                 atomic(child(game, rel), data)
+        from .plugins import preview
+
+        for rel, data in preview(p).items():
+            atomic(child(game, rel), data)
         idx = game / "index.html"
         html = idx.read_text("utf-8-sig")
         check("</body>" in html.lower(), "缺少标准 MV 入口。")
@@ -285,7 +301,14 @@ class Player:
         )
 
     async def command(self, moves=None, **control):
-        check(self.state(), "请先启动试玩副本。")
+        check(
+            self.tmp and self.process and self.process.poll() is None,
+            "请先启动试玩副本。",
+        )
+        # Windows can briefly deny a read while NW.js publishes the next frame.
+        # Wait for a fresh snapshot before sending anything. Never resend a click.
+        if not self.state():
+            await self.wait(lambda s: bool(s.get("controls")), timeout=2)
         ref = uuid.uuid4().hex
         atomic(
             Path(self.tmp.name) / "request.json",
@@ -321,19 +344,35 @@ class Player:
         finally:
             await self.close()
 
-    async def quest(self, p, steps):
+    async def choose(self, plan, state):
+        # Refresh a stale menu only if no input was sent. Never repeat a confirmed click.
+        for _ in range(2):
+            menu = state.get("window") or {}
+            index = plan.choose(menu)
+            state = await self.command(action="choose", index=index, menu=menu)
+            if (
+                state["status"] == "invalid"
+                and state.get("note") == "Error: choice_changed"
+            ):
+                check(
+                    (state.get("window") or {}).get("epoch") == menu["epoch"],
+                    "选项窗口已切换，停止本次输入。",
+                )
+                continue
+            check(state["status"] == "finished", state.get("note") or "选择没有完成。")
+            plan.confirm(menu, index, state)
+            return state
+        raise ValueError("选项持续变化，停止输入。")
+
+    async def quest(self, p, steps, results=None):
+        from .playcheck import BranchPlan
+
         await self.start(p)
         s = await self.command(action="new_game")
-        results = []
+        check(s.get("status") == "finished", "新游戏启动失败。")
+        if results is None:
+            results = []
         for goal in steps:
-            check(
-                isinstance(goal, dict)
-                and set(goal)
-                <= set(
-                    "mapId eventId page action choices choice expectedGold expectedPosition switchesOn expectedVariables expect outcome".split()
-                ),
-                "未知的试玩断言。",
-            )
             mid = goal["mapId"]
             eid = goal["eventId"]
             check(s.get("mapId") == mid, "先列出前往下一张地图的传送事件。")
@@ -341,10 +380,25 @@ class Player:
             active_pages = {v[0]: v[3] for v in s["events"]}
             page = active_pages.get(eid)
             check(page and page == goal.get("page", page), "目标事件页未生效。")
+            source = {
+                k: s[k]
+                for k in (
+                    "gold",
+                    "switches",
+                    "variables",
+                    "items",
+                    "actors",
+                    "selfSwitches",
+                )
+            }
+            plan = BranchPlan(p, goal, source, page)
             state = {
                 **p.state(),
                 "variables": s["variables"],
                 "switches": s["switches"],
+                "items": [int(i) for i, n in s["items"].items() if n],
+                "actors": s["actors"],
+                "selfSwitches": s["selfSwitches"],
             }
             g = Grid(p, mid, state)
             targets = g.approaches(ev, ev["pages"][page - 1])
@@ -361,8 +415,9 @@ class Player:
                     for t in snapshot.get("starts", snapshot["trace"])
                 )
 
+            avoided = set()
             for attempt in range(3):
-                r = route(p, [mid, s["x"], s["y"]], mid, targets, state)
+                r = route(p, [mid, s["x"], s["y"]], mid, targets, state, avoid=avoided)
                 check(r.get("complete") and len(r["legs"]) <= 1, "角色无法接近事件。")
                 moves = r["legs"][0]["moves"] if r["legs"] else []
                 if r["action"] in ("bump", "front", "counter"):
@@ -371,58 +426,59 @@ class Player:
                     s = await self.command(moves=moves[i : i + 32])
                     if s["status"] not in ("finished", "triggered"):
                         break
-                if started(s) or s["mapId"] != mid or (s["x"], s["y"]) in targets:
+                if started(s):
                     break
+                check(
+                    s["mapId"] == mid
+                    and not s.get("window")
+                    and not s.get("messagePaused"),
+                    "途中触发其他事件，已停止输入。",
+                )
+                at = (s["x"], s["y"])
+                if at == (r["at"]["x"], r["at"]["y"]):
+                    break
+                check(
+                    s["status"] == "blocked" and s.get("steps"), "未到达预定交互位置。"
+                )
+                # A dynamic obstruction may be absent from the static grid.
+                # Replan from the observed tile, excluding the failed destination.
+                blocked = (mid, *g.step(at, s["steps"][-1][3]))
+                check(blocked not in avoided, "角色反复受阻，已停止移动。")
+                avoided.add(blocked)
+            else:
+                raise ValueError("绕行后仍无法接近事件。")
             check(
                 not goal.get("action") or goal["action"] == r["action"],
                 "实际交互方式不匹配。",
             )
             if not started(s) and r["action"] not in ("touch", "bump"):
-                s = await self.command(action="ok")
+                check(
+                    r["action"] == "here" or s["dir"] == r["at"]["d"],
+                    "朝向与目标事件不符。",
+                )
+                s = await self.command(action="talk")
+                check(s["status"] == "finished", s.get("note") or "交谈未开始。")
             check(started(s), "未读到目标事件开始回执。")
-            choices = list(
-                goal.get("choices", [goal["choice"]] if "choice" in goal else [])
-            )
-            for _ in range(28):
-                if s.get("canMove") and not s.get("eventRunning"):
-                    break
-                if s.get("window") and choices:
-                    window = s["window"]
-                    s = await self.command(
-                        action="select",
-                        window=window.get("name", ""),
-                        index=choices.pop(0),
-                    )
+            for _ in range(60):
+                check(s and not s.get("error"), s.get("error") or "试玩状态已过期。")
+                if s.get("window"):
+                    s = await self.choose(plan, s)
                 elif s.get("messagePaused"):
-                    s = await self.command(action="ok")
+                    s = await self.command(action="next_line")
+                    check(s["status"] == "finished", s.get("note") or "对话推进失败。")
+                elif s.get("canMove") and not s.get("eventRunning"):
+                    break
                 else:
-                    await asyncio.sleep(0.22)
+                    await asyncio.sleep(0.18)
                     s = self.state()
             check(
-                s.get("canMove") and not s.get("eventRunning") and not choices,
+                s.get("canMove")
+                and not s.get("eventRunning")
+                and not s.get("window")
+                and not s.get("messagePaused"),
                 "未交回操作权。",
             )
-            if "expectedPosition" in goal:
-                check(
-                    position_matches(s, goal["expectedPosition"]),
-                    f"位置回执不匹配。实际位置 M{s['mapId']} ({s['x']}, {s['y']})",
-                )
-            check(
-                all(i in s["switches"] for i in goal.get("switchesOn", [])),
-                "预期开关没有开启。",
-            )
-            check(
-                variables_match(s, goal.get("expectedVariables", {})),
-                "变量回执不匹配。",
-            )
-            check(
-                "expectedGold" not in goal or goal["expectedGold"] == s["gold"],
-                "金币回执不匹配。",
-            )
-            check(
-                not goal.get("outcome") and not goal.get("expect"),
-                "此断言需在编辑器中核实。",
-            )
+            proof = plan.verify(s)
             results.append(
                 dict(
                     mapId=mid,
@@ -434,6 +490,13 @@ class Player:
                     variables=s["variables"],
                     switches=s["switches"],
                     pid=s.get("pid"),
+                    items=s["items"],
+                    action=r["action"],
+                    selfSwitches=s["selfSwitches"],
+                    avoided=sorted(avoided),
+                    beforeGold=before,
+                    source=source,
+                    **proof,
                 )
             )
         return results
@@ -456,43 +519,9 @@ class Player:
         if name == "live_start":
             return await self.start(p)
         if name in ("live_quest", "playtest_routes"):
-            runs = []
-            routes = a.get("routes", [a])
-            check(
-                1 <= len(routes) <= 8 and not a.get("expect") and not a.get("skills"),
-                "请选择 1–8 条事件路线，战斗与演出需另行验证。",
-            )
-            for item in routes:
-                check(
-                    name != "playtest_routes"
-                    or isinstance(item, dict)
-                    and set(item) <= {"steps", "name"},
-                    "请在 steps 中逐项指定预期值。",
-                )
-                check(
-                    isinstance(item, dict) and 1 <= len(item.get("steps", [])) <= 16,
-                    "需要 1–16 个实际交互。",
-                )
-                attempts = []
-                runs.append(attempts)
-                for _ in range(a.get("retries", 0) + 1):
-                    try:
-                        attempts.append(
-                            dict(
-                                steps=await self.quest(p, item["steps"]), verified=True
-                            )
-                        )
-                        break
-                    except (OSError, ValueError, KeyError, TypeError) as e:
-                        attempts.append(
-                            dict(verified=False, stop=str(e), state=self.state())
-                        )
-                    finally:
-                        await self.close()
-            ok = all(r[-1]["verified"] for r in runs)
-            return dict(
-                verified=ok, complete=ok, runs=runs, stop="" if ok else "有路线未通过。"
-            )
+            from .playcheck import run_routes
+
+            return await run_routes(self, p, name, a)
         check(self.rev == p.rev and self.state(), "请重新启动试玩。")
         if name in ("live_cues", "live_state"):
             return self.state()

@@ -94,7 +94,10 @@ async def dispatch(turn, name, a):
     if name == "set_goals":
         return register(turn, a)
     if name in LIVE:
+        from .playintent import declined
+
         authorize(turn.live, "当前任务未获试玩授权。")
+        authorize(not declined(j), "本次指令已排除试玩。")
         check(turn.p.stamp() == turn.p.initial_stamp, "工程已变化。")
         j["effect"] = name
         turn.save()
@@ -226,7 +229,9 @@ async def edit(turn, name, a):
         not any(x["name"] == name and x["args"] == a for x in j["log"][turn.base :]),
         "本轮已执行相同操作。",
     )
-    if name == "draft_plugin":
+    from .plugin_author import TOOLS
+
+    if name in TOOLS or name == "draft_plugin":
         authorize(turn.b.get("allowPlugin"), "插件需要单独授权。")
     if name == "draft_quest":
         from .questflow import check_scope
@@ -244,7 +249,9 @@ async def edit(turn, name, a):
         method, params = name, a
         result = tool(candidate, name, a)
     if name == "revise_dialogue":
-        from .review import goal_met
+        from .review import check_dialogue_delta, goal_met
+
+        check_dialogue_delta(p, candidate, a)
 
         check(
             goal_met(candidate, dict(a, kind="dialogue")),

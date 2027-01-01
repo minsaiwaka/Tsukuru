@@ -204,6 +204,14 @@ def independently_check(turn):
     # A missing output file must not be hidden by the staged in-memory copy.
     candidate = turn.e.project.fork()
     outputs = p.outputs()
+    for rel, source in p.assets.items():
+        if rel.endswith(".js"):
+            if outputs.get(rel) != source:
+                raise ValueError("插件导出文件与草稿不一致。")
+            candidate.assets[rel] = outputs[rel]
+    from .plugins import validate_changes
+
+    validate_changes(candidate, turn.j["log"][turn.base :])
     for rel, raw in outputs.items():
         if not rel.startswith("data/") or not rel.endswith(".json"):
             continue

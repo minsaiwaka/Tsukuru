@@ -58,7 +58,7 @@ def condition(x, s, mid, eid):
     raise Unknown(f"条件 {k} 需要引擎状态")
 
 
-def execute(p, mid, eid, state, choice=None, outcome=None, limit=96):
+def execute(p, mid, eid, state, choice=None, outcome=None, limit=96, *, menus=False):
     e = p.event(mid, eid)
     page = active(e, state, mid)
     if not page:
@@ -140,12 +140,15 @@ def execute(p, mid, eid, state, choice=None, outcome=None, limit=96):
                     for option in choices:
                         frames = [(a, b, dict(v)) for a, b, v in stack]
                         frames[-1][2][d] = option
+                        trace = dict(line=i + 1, option=option)
+                        if menus and code == 102:
+                            trace.update(menu=x[0], cancel=x[1] if len(x) > 1 else -1)
                         q.append(
                             (
                                 deepcopy(s),
                                 frames,
                                 lines[:],
-                                path + [dict(line=i + 1, option=option)],
+                                path + [trace],
                                 rewards[:],
                                 ticks,
                                 seen.copy(),

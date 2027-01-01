@@ -20,7 +20,30 @@ def obligations(turn, message, request_text, rows):
     j = turn.j
     stage = j["assignment"]
     issues = []
-    if not stage and not rows and VERIFY.search(request_text):
+    from . import playintent
+
+    if getattr(turn, "request_path", "") == "native_plugin" and not any(
+        row["name"] == "draft_native_plugin" for row in j["log"][turn.base :]
+    ):
+        issues.append("尚未生成原生插件草稿。")
+    if getattr(turn, "request_path", "") == "native_plugin" and turn.live:
+        from .plugin_author import binding, next_call
+
+        plan = binding(turn)
+        if plan and next_call(turn, plan)[0]:
+            issues.append("插件事件命令或实机验收尚未完成。")
+
+    if turn.live or any(r["tool"] in playintent.ROUTES for r in j["evidence"]):
+        failure = playintent.assess(turn)
+        if failure:
+            issues.append(failure)
+    if (
+        not stage
+        and not rows
+        and VERIFY.search(request_text)
+        and getattr(turn, "request_path", "") != "native_plugin"
+        and not playintent.request(turn)
+    ):
         targets = [
             int(i)
             for i in re.findall(
@@ -67,9 +90,10 @@ def obligations(turn, message, request_text, rows):
                 mapIds=targets or request.get("mapIds") or [turn.p.focus],
             )
     if stage or j["goals"]:
-        issues, passed = assess(
+        stage_issues, passed = assess(
             turn.p, stage or {}, j["evidence"], j["goals"], turn.base
         )
+        issues.extend(stage_issues)
     if j.get("understanding", {}).get("missingTargets") and not j["assignment"]:
         issues.extend(
             "找不到事件 · M{mapId} E{eventId}".format(**v)
@@ -107,8 +131,6 @@ def obligations(turn, message, request_text, rows):
             if r["tool"] == "verify" and r.get("unchangedErrors"):
                 continue
             if not r["passed"] and r["tool"] in (
-                "playtest_routes",
-                "live_quest",
                 "rgss_playtest",
                 "verify",
                 "explore_event",
@@ -176,6 +198,22 @@ def embedded_call(text):
 def wording(turn, message, stage, issues, request_text, rows):
     j = turn.j
     answer = message.get("content") or ""
+    if (
+        not issues
+        and getattr(turn, "request_path", "") == "native_plugin"
+        and turn.language == "zh-CN"
+    ):
+        from .plugin_author import summary
+
+        answer = summary(turn)
+        j["messages"][-1] = dict(message, content=answer)
+    if turn.live and not issues and turn.language == "zh-CN":
+        from .playintent import report
+
+        summary = report(turn)
+        if summary:
+            answer = summary
+            j["messages"][-1] = dict(message, content=answer)
     if embedded_call(answer):
         # Never execute tool instructions embedded in text. A completed
         # read can still be reported solely from the current receipts.
@@ -329,6 +367,17 @@ def wording(turn, message, stage, issues, request_text, rows):
 def retry_allowed(turn, answer, issues):
     """Permit a new attempt after progress without looping on the same failure."""
     j = turn.j
+    if issues and turn.live and getattr(turn, "request_path", "") == "playtest":
+        from .playintent import ROUTES
+
+        if any(
+            r["tool"] in ROUTES
+            and r["revision"] == turn.p.rev
+            and not r.get("error")
+            and not r["passed"]
+            for r in j["evidence"]
+        ):
+            return False
     if (
         not issues
         or answer.startswith("[NEED_INPUT]")

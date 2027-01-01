@@ -26,7 +26,7 @@ GROUPS = {
     "map": "map_grid map_layout review_layers inspect_cell experience_review tileset_catalog draft_room draft_tiles revise_tile",
     "battle": "database battle_trials balance_report actor_stats growth_scenario draft_foe draft_encounter draft_actor draft_curve draft_learning",
     "quest": "draft_quest draft_battle_quest trace_quest explore_event references simulate_events draft_event",
-    "assets": "sprites asset_catalog music_audit draft_pixel draft_character revise_costume revise_picture stage_portrait plugins draft_plugin",
+    "assets": "sprites asset_catalog music_audit draft_pixel draft_character revise_costume revise_picture stage_portrait plugins draft_plugin draft_native_plugin revise_plugin stage_plugin_command",
     "live": "playtest_routes rgss_playtest live_quest live_start live_state live_input live_walk live_cues",
     "plan": "plan_production game_plan review_game knowledge rm_guide suggest_fact vault_search draft_document",
 }
@@ -90,6 +90,32 @@ def shortlist(defs, job, reduced=False):
     # Required and explicitly selected tools don't consume the inferred budget.
     required = (job["assignment"] or {}).get("requires", [])
     fixed = set(CORE + required + job["selected"]) | {"stage_plan"}
+    if re.search(
+        r"插件|plugin|プラグイン|플러그인",
+        job.get("activeText", job.get("text", "")),
+        re.I,
+    ):
+        fixed.update(
+            (
+                "plugins",
+                "draft_native_plugin",
+                "draft_plugin",
+                "revise_plugin",
+                "stage_plugin_command",
+            )
+        )
+    if re.search(
+        r"菜单|标题画面|对话框|主界面|按钮|功能键|热区|界面设计|menu|game UI|title screen|메뉴|제목 화면|대화창|버튼",
+        job.get("activeText", job.get("text", "")),
+        re.I,
+    ):
+        fixed.update(("inspect_game_ui", "draft_game_ui"))
+    if re.search(
+        r"图层|堆叠|立绘|素材|叠图|图像|配图|picture|layer|asset|이미지",
+        job.get("activeText", job.get("text", "")),
+        re.I,
+    ):
+        fixed.add("inspect_art")
     fixed.update(r["tool"] for r in job.get("work", []))
     if job.get("understanding", {}).get("quest"):
         fixed.add("draft_quest")

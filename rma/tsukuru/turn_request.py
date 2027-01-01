@@ -20,6 +20,18 @@ from .taskplan import gaps
 
 def wire(turn):
     j = turn.j
+    if turn.api.get("qwenLocal") and not turn.api.get("plain"):
+        from .plugin_author import request
+
+        plugin = request(turn)
+        if plugin is not None:
+            return plugin
+    if turn.live:
+        from .playintent import wire as play_request
+
+        request = play_request(turn)
+        if request is not None:
+            return request
     messages = request_context(
         j, turn.reduced or bool(turn.api.get("qwenLocal") and turn.round > 1)
     )

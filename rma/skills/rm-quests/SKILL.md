@@ -19,4 +19,4 @@ description: 设计和制作可交付的支线任务、追踪任务变量、推�
 
 ## 实作核对
 
-新开局验收用 trace_quest 先按动作、页码、变量和奖励给出检查点。授权实机时 live_quest 从标题运行同一串 steps。逐次列出跨地图所需的传送事件，返回路线也要列出。逐项核对接取前、接取后、重试、战后及重复交付，不能用命令回放代替实际到达。
+新开局验收用 trace_quest 先按动作、页码、变量和奖励给出检查点。授权后用 live_quest 从标题运行 steps，列出往返传送和回访事件。choiceText 填选项原文，嵌套用 choices，每层一个选择。用 switchesOn、switchesOff、expectedVariables、expectedItems 和 expectedPosition 核对结果。expectedGold 是余额，expectedGoldDelta 是本步净变化。回访核对事件页与奖励增量。首处偏差按 step、page、divergence 和 writers 回查，修正后按原条件重新试玩。

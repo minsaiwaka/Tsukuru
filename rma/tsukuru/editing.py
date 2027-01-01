@@ -204,6 +204,12 @@ def tile(p, m, x, y, z, value, before=None):
     )
     check(0 <= value < limit, "图块、阴影或区域编号越界。")
     check(before is None or before == m["data"][i], "原图块已变化。")
+    if not p.legacy and z < 4 and value > 0 and before is not None and before != value:
+        size = m["width"] * m["height"]
+        check(
+            not any(m["data"][i + (k - z) * size] == value for k in range(4) if k != z),
+            "该位置另一层已有同一图块。请核对图层后再放置。",
+        )
     m["data"][i] = value
 
 
@@ -264,6 +270,9 @@ def scene(p, a):
             lines.append(cmd(117, b["id"]))
         else:
             lines.append(effects(b))
+    from .artwork import compose
+
+    lines = compose(p, lines)
     pages = []
     if a.get("repeatText"):
         lines.append(cmd(123, "A", 0))
@@ -272,6 +281,12 @@ def scene(p, a):
 
 
 def edit(p, name, a):
+    from .plugin_author import TOOLS
+
+    if name in TOOLS:
+        from .plugins import edit as plugin_edit
+
+        return plugin_edit(p, name, a)
     mid = a.get("mapId")
     if p.legacy:
         check(
@@ -460,15 +475,20 @@ def edit(p, name, a):
         elif name == "revise_picture":
             check(c and c["code"] == 231, "该行没有图片指令。")
             v = c["parameters"]
-            v[1] = a["name"]
+            check(v[1] == a["name"], "图片已变化，请重新读取。")
             v[3:8] = [0, a["x"], a["y"], a["scale"], a["scale"]]
-        elif name in ("stage_portrait", "draft_effects"):
+            if not p.demo:
+                from .artwork import active_pictures, check_pair
+
+                check_pair(p, v, active_pictures(lines[:idx], c["indent"]).values())
+        elif name == "stage_portrait":
+            from .artwork import portrait
+
             check(c, "指定行不存在。")
-            ins = (
-                [picture(a), cmd(230, a["frames"])]
-                if name == "stage_portrait"
-                else [effects(i) for i in a["effects"]]
-            )
+            portrait(p, lines, idx, a)
+        elif name == "draft_effects":
+            check(c, "指定行不存在。")
+            ins = [effects(i) for i in a["effects"]]
             for t in ins:
                 t["indent"] = c["indent"]
             lines[idx:idx] = ins
@@ -619,6 +639,15 @@ def asset(p, name, a):
         rel = "js/plugins/TsukuruHUD.js"
         data = (ROOT / "resources/TsukuruHUD.js").read_bytes()
     elif name == "draft_plugin":
+        from .plugins import manifest
+
+        check(
+            filename.casefold() not in {v["name"].casefold() for v in manifest(p)},
+            "该文件名已在插件管理器登记。",
+        )
+        check(
+            a["source"].strip() and len(a["source"]) <= 256000, "请提供有效的插件源码。"
+        )
         check(re.fullmatch(r"[a-zA-Z][\w-]*", filename), "请使用英文插件文件名。")
         rel = f"js/plugins/{filename}.js"
         data = a["source"].encode()

@@ -45,6 +45,48 @@ async def invoke(turn, f, name):
                 "整批执行与单独写操作冲突，请只选一种。",
             )
             auto_goals = []
+            if getattr(turn, "request_path", "") == "native_plugin":
+                from .plugin_author import bound_call
+
+                a = bound_call(turn, name, a)
+            if (
+                name
+                in (
+                    "draft_native_plugin",
+                    "draft_game_ui",
+                    "revise_plugin",
+                    "stage_plugin_command",
+                    "draft_plugin",
+                )
+                and not j["goals"]
+                and not j["assignment"]
+                and turn.b.get("allowPlugin")
+                and not j.get("readOnly")
+                and (
+                    not j.get("work")
+                    or getattr(turn, "request_path", "") == "native_plugin"
+                )
+            ):
+                from .plugin_author import goal
+                from .catalog import validate
+
+                validate(turn.defs[name]["parameters"], a)
+                auto_goals = [goal(name, a)]
+                if (
+                    name == "draft_native_plugin"
+                    and getattr(turn, "request_path", "") == "native_plugin"
+                ):
+                    from .plugin_author import binding
+
+                    plan = binding(turn)
+                    if plan:
+                        auto_goals.append(
+                            goal(
+                                "stage_plugin_command",
+                                {**plan[0], "name": a["name"], "command": a["command"]},
+                            )
+                        )
+                await turn.dispatch("set_goals", dict(goals=auto_goals))
             if (
                 name in EDITORS
                 and eligible(j)
@@ -81,6 +123,10 @@ async def invoke(turn, f, name):
                     ),
                 )
             recovered = complete_args(turn.p, j, name, a)
+            if name in ("live_quest", "playtest_routes") and turn.live:
+                from .playintent import bind
+
+                recovered = bind(turn, name, recovered)
             if name == "draft_quest" and turn.api.get("qwenLocal"):
                 from .local_inference import bind_dialogues
 
@@ -235,8 +281,8 @@ async def record(turn, call, name, a, result):
                     v[-1].get("steps", [])[:2] for v in result.get("runs", [])[:2]
                 ],
                 verified=result.get("verified"),
-                passed=result.get("verified") is True and not result.get("error"),
-                stop=result.get("stop") or result.get("error"),
+                passed=result.get("verified") is True and r["passed"],
+                stop=r["reason"] or result.get("stop") or result.get("error"),
                 at=now(),
             )
         )
@@ -244,7 +290,7 @@ async def record(turn, call, name, a, result):
     row = dict(
         type="step",
         tool=name,
-        error=bool(result.get("error")),
+        error=bool(result.get("error") or (name in LIVE and not r["passed"])),
         summary=result.get("summary") or r["reason"] or name,
         detail=data[:1800],
     )

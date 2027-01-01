@@ -268,11 +268,18 @@ class Engine:
                         "revise_dialogue",
                         "draft_event",
                         "import_sprite",
+                        "draft_native_plugin",
+                        "draft_game_ui",
+                        "revise_plugin",
+                        "stage_plugin_command",
                     ),
                     "不支持此操作。",
                 )
                 if method != "import_sprite":
-                    validate(registry(p)[method]["parameters"], args)
+                    public = dict(args)
+                    if method == "draft_game_ui" and op == "manual":
+                        public.pop("_images", None)
+                    validate(registry(p)[method]["parameters"], public)
                 if method == "draft_event" and len(d["log"]) > 1:
                     prior = d["log"][-2]
                     if (
@@ -392,6 +399,7 @@ class Engine:
                 msg["state"] == "已完成"
                 and not p.demo
                 and not any(f.endswith(".js") for f in p.assets)
+                and not any(row["name"] == "stage_plugin_command" for row in p.edits)
             ):
                 try:
                     msg.update(
