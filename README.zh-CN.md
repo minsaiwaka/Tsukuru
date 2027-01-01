@@ -1,4 +1,10 @@
 <p align="center">
+  <img src="rma/resources/Tsukuru.svg" width="64" height="64" alt="">
+</p>
+<h1 align="center">Tsukuru</h1>
+<p align="center"><strong>RPG Maker 游戏设计与制作助手</strong></p>
+
+<p align="center">
   <a href="README.md"><img src="https://img.shields.io/badge/English-292f36?style=plastic" alt="English"></a>
   <img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-952f32?style=plastic" alt="简体中文">
   <a href="README.ja.md"><img src="https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-292f36?style=plastic" alt="日本語"></a>
@@ -14,11 +20,6 @@
   <a href="https://github.com/minsaiwaka/Tsukuru/graphs/contributors"><img src="https://img.shields.io/github/contributors/minsaiwaka/Tsukuru?style=plastic&amp;label=%E8%B4%A1%E7%8C%AE%E8%80%85&amp;labelColor=292f36&amp;color=444c56" alt="贡献者"></a>
 </p>
 
-<p align="center">
-  <img src="rma/resources/Tsukuru.svg" width="64" height="64" alt="">
-</p>
-<h1 align="center">Tsukuru</h1>
-<p align="center"><strong>RPG Maker 游戏设计与制作助手</strong></p>
 <p align="center">
   <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.zip"><strong>Windows x64 完整版（ZIP）</strong></a> &nbsp;·&nbsp;
   <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.exe">仅下载 EXE</a> &nbsp;·&nbsp;
