@@ -6,6 +6,15 @@
 
 [← Tsukuru](README.md)
 
+## 1.0.3
+
+- MV playtests now check choices by their text and can take a detour around a blocked tile. Fixed false passes when choices moved, labels repeated or the gold balance stayed the same.
+- Create native MV and MZ plugins, edit parameters and load order, and insert plugin commands on an event page.
+- Design title screens, menus and message windows on a canvas. Import a sketch, draw hotspots over painted buttons, assign actions and focus images, and save the design as a `.tsui` file.
+- Edit a copy in Aseprite and reload the changes. Sprite Forge now imports four-direction walk cycles from `.ase` and `.aseprite` files.
+- Inspect artwork locally, see its visible bounds and find events that use it. Reduced memory use during image recognition and fixed overlapping portraits and portraits left on screen after dialogue.
+- Added a Korean interface and adjusted spacing in chat, the sidebar and forms.
+
 ## 1.0.2
 
 - Improved task planning to reduce missed edits when changing dialogue, transfer destinations and enemy stats together.
@@ -118,7 +127,7 @@
 
 Tsukuru can now create, save and reopen projects in the Windows editions of RPG Maker XP and VX Ace. It can edit map tiles and events, then launch a test copy with **F12**.
 
-Both editors passed the NPC dialogue check. In VX Ace, the agent also corrected the impassable starting terrain. The packaged Windows app repeated both playtests. [Verification details](docs/rgss.md#verified-in-080)
+Both editors passed the NPC dialogue check. In VX Ace, the agent also corrected the impassable starting terrain. The packaged Windows app repeated both playtests. [Verification details](docs/rgss.md)
 
 ## 0.7.0
 
