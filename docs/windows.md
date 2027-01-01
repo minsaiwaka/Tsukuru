@@ -4,7 +4,12 @@
 
 ## 运行发行版
 
-在 [v0.16.0](https://github.com/minsaiwaka/tsukuru/releases/tag/v0.16.0) 下载 `Tsukuru-0.16.0-windows-x64.exe` 和同名 `.sha256` 文件。用 `Get-FileHash` 计算程序的 SHA-256，对照校验文件的第一列。双击程序，新用户创建本地账户。已有账户可直接登录。升级前关闭旧版，备份工程和 `%LOCALAPPDATA%\Tsukuru`。先用旧版完成旧版的暂停任务。
+在 [Releases](https://github.com/minsaiwaka/tsukuru/releases/latest) 下载 Windows x64 版及同名的 `.sha256` 文件。用 `Get-FileHash` 计算下载文件的 SHA-256，与校验文件的第一列比对。
+
+- **ZIP** 包含主程序、离线识图组件和示例设计稿。完整解压后运行 EXE，保留同级的 `TsukuruVision` 文件夹。
+- **EXE** 可以直接运行。已有离线识图组件时，将 EXE 放在 `TsukuruVision` 文件夹旁。
+
+首次启动时创建本地账户。升级前先在旧版完成已暂停的任务，关闭程序并备份工程和 `%LOCALAPPDATA%\Tsukuru`。升级后可使用原账户登录。
 
 ## 从源码构建
 

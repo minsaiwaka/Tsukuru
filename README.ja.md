@@ -8,22 +8,25 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>RPG Maker のゲーム制作アシスタント</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.2/Tsukuru-1.0.2-windows-x64.exe">Windows x64 版をダウンロード</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v1.0.2">v1.0.2</a> &nbsp;·&nbsp;
-  <a href="CHANGELOG.ja.md">変更履歴</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.2/Tsukuru-1.0.2-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.zip"><strong>Windows x64 版（ZIP・推奨）</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.exe">EXE 単体</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v1.0.3">v1.0.3</a> &nbsp;·&nbsp;
+  <a href="CHANGELOG.ja.md">変更履歴</a><br>
+  SHA-256 &nbsp; <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.zip.sha256">ZIP</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.exe.sha256">EXE</a>
 </p>
 
 ![Fogtown Journal](docs/workspace.png)
 
 ## 使い方
 
-ローカルアシスタントは中国語と英語の質問に対応します。デモで「How do I get to the Newsstand?」に続けて「What does it say?」と入力すると、同じイベントの経路と台詞を確認できます。NPC の配置、初回と再訪時の台詞は下書きで確認できます。
+初めて使う方には ZIP 版がおすすめです。オフラインでの素材識別に使う `TsukuruVision` フォルダーと、画面デザインのサンプル `Cape-Letters.tsui` が入っています。
+
+デモで「How do I get to the Newsstand?」と聞いてみてください。売店までの道順がわかったら、続けて「What does it say?」と聞くと、そこでの台詞も読めます。ローカルアシスタントには英語と中国語で質問できます。NPC を作るときは、立ち位置や初回・再訪時の台詞を下書きで確認できます。
 
 1. ローカルアカウントを作成し、復旧コードを保管します。パスワードは 15 文字以上です。
-2. 左下のメニューで **English** を選び、プロジェクト名から **Demo project** を開きます。**Project → Newsstand** で売店への経路、**[Project checks → Transfers](docs/transfers.png)** で Old Signpost の移動先を Clinic Lobby の (8, 8) に変更し、**Add to draft** を押すと帰路も確認できます。
-3. **Open project** で自分のゲームを開きます。画面は英語と簡体字中国語に対応しています。**Models** で日本語、英語、中国語、韓国語から回答言語を選べます。
-
+2. 左下のメニューで **English** を選び、プロジェクト名から **Demo project** を開きます。**Project → Newsstand** で売店への経路を確認できます。**[Project checks → Transfers](docs/transfers.png)** で Old Signpost の移動先を Clinic Lobby の (8, 8) に変更し、**Add to draft** を押すと帰路も確認できます。
+3. **Open project** で自分のゲームを開きます。画面の表示言語は英語、簡体字中国語、韓国語です。モデルの回答言語は **Models** で日本語、英語、中国語、韓国語から選べます。
 
 ## 対応範囲
 
@@ -74,3 +77,9 @@ $py = ".\.venv\Scripts\python.exe"
 ```
 
 [ビルド](docs/windows.md) · [テスト結果](docs/validation.md) · [ライセンス](rma/THIRD_PARTY_NOTICES.md)
+
+## ご意見・不具合の報告
+
+不具合を見つけたら、[Issues](https://github.com/minsaiwaka/Tsukuru/issues) でお知らせください。お使いのツクールのバージョンと、どんな操作で何が起きたかを書いていただけると助かります。使い方の相談や機能のご要望、制作中のゲームの紹介も [Discussions](https://github.com/minsaiwaka/Tsukuru/discussions) でお待ちしています。
+
+ゲーム作りのお役に立てたら、**Star** をいただけるとうれしいです。

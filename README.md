@@ -8,19 +8,23 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>A game design and development agent for RPG Maker</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.2/Tsukuru-1.0.2-windows-x64.exe">Download for Windows x64</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v1.0.2">v1.0.2</a> &nbsp;·&nbsp;
-  <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.2/Tsukuru-1.0.2-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.zip"><strong>Windows x64 (ZIP)</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.exe">Standalone EXE</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v1.0.3">v1.0.3</a> &nbsp;·&nbsp;
+  <a href="CHANGELOG.md">Changelog</a><br>
+  SHA-256 &nbsp; <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.zip.sha256">ZIP</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.exe.sha256">EXE</a>
 </p>
 
-Plan a quest, draft its events and test the route a player will take. Tsukuru reads your project files and keeps proposed changes in a draft until you apply them.
+Trace a quest through your maps and event pages, from the first conversation to the reward. Check what happens when the player comes back. Tsukuru keeps edits in a draft so you can review the diff before writing to your project.
 
 ![Fogtown Journal with the map and event list open](docs/workspace.png)
 
 ## Try the demo
 
-Create a local account with a password of at least 15 characters. Save the recovery code. Select **English** at the bottom of the sidebar and open **Fogtown Journal** from the project menu using **Demo project**.
+For offline image recognition, extract the ZIP and keep `TsukuruVision` beside the EXE. The ZIP also includes a sample UI design, `Cape-Letters.tsui`.
+
+Create a local account with a password of at least 15 characters and save the recovery code. Select **English** at the bottom of the sidebar. Click the project name and choose **Demo project** to open *Fogtown Journal*.
 
 | In the demo | What to look for |
 | --- | --- |
@@ -41,7 +45,7 @@ Choose **Open project** and select the RPG Maker project file. The local assista
 
 Use **Project plan** to define stages and checks. **Project notes** keeps rules, alternate names and past decisions together. Open **Drafts & backups** from the project menu to inspect the diff, save a copy or apply changes.
 
-MV and MZ users can open [Studio → Sprite Forge](docs/guide.md#optional-sprite-forge) to preview a walk cycle or import Agent Sprite Forge frames. This is optional.
+For MV and MZ, [Studio → Sprite Forge](docs/guide.md#optional-sprite-forge) lets you preview a walk cycle or import Agent Sprite Forge frames.
 
 ## Engine coverage
 
@@ -61,3 +65,9 @@ XP and VX Ace project creation and F12 tests require the corresponding Windows e
 ## Documentation
 
 [User guide](docs/guide.md) · [Python and MCP](docs/guide.md#python-312) · [Windows build](docs/windows.md) · [Validation](docs/validation.md) · [Third-party notices](rma/THIRD_PARTY_NOTICES.md)
+
+## Feedback and discussion
+
+Found a bug? [Open an issue](https://github.com/minsaiwaka/Tsukuru/issues) with your RPG Maker version, the steps you took and what happened. For questions, feature ideas or a look at the game you're making, head to [Discussions](https://github.com/minsaiwaka/Tsukuru/discussions).
+
+If Tsukuru saved you some time, a **Star** is always appreciated.

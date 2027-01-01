@@ -8,19 +8,23 @@
 <h1 align="center">Tsukuru</h1>
 <p align="center"><strong>RPG Maker 游戏设计与制作助手</strong></p>
 <p align="center">
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.2/Tsukuru-1.0.2-windows-x64.exe">下载 Windows x64 版</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v1.0.2">v1.0.2</a> &nbsp;·&nbsp;
-  <a href="CHANGELOG.zh-CN.md">更新日志</a> &nbsp;·&nbsp;
-  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.2/Tsukuru-1.0.2-windows-x64.exe.sha256">SHA-256</a>
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.zip"><strong>Windows x64 完整版（ZIP）</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.exe">仅下载 EXE</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/tag/v1.0.3">v1.0.3</a> &nbsp;·&nbsp;
+  <a href="CHANGELOG.zh-CN.md">更新日志</a><br>
+  SHA-256 &nbsp; <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.zip.sha256">ZIP</a> &nbsp;·&nbsp;
+  <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.exe.sha256">EXE</a>
 </p>
 
-从一条支线开始。让 Tsukuru 检查玩家能否走到任务点，推演事件分支，再把修改整理成可逐项核对的草稿。
+玩家能走到任务点吗？交完任务再找同一个 NPC，还能领第二次奖励吗？Tsukuru 会沿着工程里的地图和事件页逐步检查。修改先存为草稿，核对差异后再写回工程。
 
 ![雾镇手记的路线、对白和回访结果](docs/assistant-zh.png)
 
 ## 试用《雾镇手记》
 
-首次启动时创建本地账户，密码至少 15 个字符。单独保存恢复码。点击工程名，选择「示例工程」。左下角可切换简体中文与英文。
+完整版含离线识图组件和示例设计稿 `Cape-Letters.tsui`。解压后，保留 `TsukuruVision` 文件夹与 EXE 在同一目录。
+
+首次启动时创建本地账户，密码至少 15 个字符，恢复码另存。点击工程名，选择「示例工程」。左下角可切换简体中文、英文和韩语。
 
 | 操作 | 示例结果 |
 | --- | --- |
@@ -61,3 +65,9 @@ XP、VX Ace 的新建和 F12 试玩需要对应的 Windows 编辑器。[RGSS 数
 ## 文档
 
 [使用手册](docs/guide.zh-CN.md) · [制作案例与官方资料](docs/design.md) · [模型设置](rma/多模态与平台.md) · [Windows 构建](docs/windows.md) · [验证记录](docs/validation.md) · [第三方许可](rma/THIRD_PARTY_NOTICES.md)
+
+## 反馈与讨论
+
+遇到问题，欢迎[提个 Issue](https://github.com/minsaiwaka/Tsukuru/issues)。写上 RPG Maker 版本、操作步骤和实际结果，方便我复现。想聊制作思路、提建议，或是分享你正在做的游戏，都可以来 [Discussions](https://github.com/minsaiwaka/Tsukuru/discussions)。
+
+如果 Tsukuru 帮你省了些时间，欢迎点个 **Star**。
