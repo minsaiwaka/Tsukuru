@@ -66,9 +66,17 @@ def ask(
     en = language == "en"
 
     def tr(cn, eng):
+        if language == "ko":
+            from .locale_ui import korean
+
+            return korean(cn, eng)
         return eng if en else cn
 
     def display(s):
+        if language == "ko" and p.demo:
+            from .locale_ui import korean
+
+            return korean(s)
         return DEMO.get(s, s) if en and p.demo else s
 
     data = understand(p, text, aliases, history, selected)

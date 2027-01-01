@@ -60,7 +60,7 @@ class Timeline(QWidget):
         start = bar.value()
         end = start + self.chat.viewport().height()
         if ys and self.hasFocus():
-            painter.setBrush(QColor("#edf4ff"))
+            painter.setBrush(QColor("#e8efe6"))
             painter.drawRoundedRect(5, max(0, ys[0] - 9), 22, ys[-1] - ys[0] + 18, 9, 9)
         for i in range(0, len(ys), gap):
             y = ys[i]
@@ -68,9 +68,9 @@ class Timeline(QWidget):
                 continue
             question = self.chat.questions[i]
             visible = start <= question.y() < end
-            painter.setBrush(QColor("#848d98" if visible else "#c9ced5"))
+            painter.setBrush(QColor("#83998e" if visible else "#cbd3ca"))
             painter.drawRoundedRect(10, y - 1, 10 if visible else 7, 2, 1, 1)
-        for i, ink in ((self.current, "#365f99"), (self.hover, "#2c66be")):
+        for i, ink in ((self.current, "#436d5c"), (self.hover, "#235641")):
             if 0 <= i < len(ys):
                 painter.setBrush(QColor(ink))
                 painter.drawRoundedRect(
@@ -376,7 +376,7 @@ class ChatView(QScrollArea):
         for k, a in entries:
             title = escape(a["label"])
             pieces.append(
-                f'<a href="action:{k}" style="color:#456480;text-decoration:none">{title}&nbsp;↗</a>'
+                f'<a href="action:{k}" style="color:#356451;text-decoration:none">{title}&nbsp;↗</a>'
             )
         sep = (
             "<br>"
@@ -449,7 +449,7 @@ class ChatView(QScrollArea):
         self.timeline.setAccessibleName(L("对话时间轴", "Conversation timeline"))
         self.down.setToolTip(L("回到最新消息", "Jump to latest"))
         self.down.setAccessibleName(self.down.toolTip())
-        key = (self.host.english, self.host.ws.sid)
+        key = (self.host.ui_language, self.host.ws.sid)
         same_thread = self.session and key[1] == self.session[1]
         anchor = self.timeline.current if same_thread and not self.pinned else None
         visible = []

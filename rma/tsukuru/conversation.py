@@ -48,7 +48,7 @@ class Conversation:
             text=text,
             choice=choice,
             selection=self.selection,
-            locale="en" if self.english else "zh-CN",
+            locale=self.ui_language,
         )
 
         def done(result):
@@ -132,6 +132,39 @@ class Conversation:
                 self.action("focus", lambda _: QTimer.singleShot(0, show), mapId=mid)
             else:
                 show()
+
+    def open_ui_designer(self):
+        if self.busy or self.e.project.version not in ("MV", "MZ"):
+            return
+        from .game_ui_dialog import GameUiDialog
+
+        try:
+            self.ui_designer = GameUiDialog(self)
+        except (ValueError, OSError, TypeError, KeyError) as e:
+            from PySide6.QtWidgets import QMessageBox
+
+            QMessageBox.warning(self, "Tsukuru", self.translated(str(e)))
+            return
+        self.ui_designer.open()
+
+    def open_art(self):
+        if self.busy or self.e.project.version not in ("MV", "MZ"):
+            return
+        from .art_dialog import ArtDialog
+
+        self.art_dialog = ArtDialog(self)
+        self.art_dialog.open()
+
+    def open_plugins(self):
+        if self.busy or self.e.project.version not in ("MV", "MZ"):
+            return
+        from .plugin_dialog import PluginDialog
+
+        try:
+            self.workshop = PluginDialog(self)
+            self.workshop.open()
+        except (ValueError, OSError) as exc:
+            self.info(str(exc))
 
     def open_forge(self, fields=None, editor=None):
         if self.busy or self.e.project.legacy:

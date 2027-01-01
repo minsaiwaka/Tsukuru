@@ -35,6 +35,7 @@ from .engine import Engine
 from .plan import blueprint
 from .providers import ENDPOINTS, configure
 from .shell import Shell, mark
+from .locale_ui import LOCALES, korean
 from .store import ROOT, Store, check, dump
 from .widgets import (
     STYLE,
@@ -107,9 +108,9 @@ class Login(QDialog):
         self.e = engine
         self.loop = loop
         status = loop.run_until_complete(self.auth("status"))
-        self.locale = choose({"zh-CN": "简体中文", "en": "English"})
+        self.locale = choose(LOCALES)
         self.locale.setCurrentIndex(
-            0 if QLocale.system().language() == QLocale.Chinese else 1
+            {QLocale.Chinese: 0, QLocale.Korean: 2}.get(QLocale.system().language(), 1)
         )
         self.locale.setMinimumWidth(115)
         self.mode = choose(dict(login="登录", create="创建本地账户", reset="重置密码"))
@@ -150,6 +151,8 @@ class Login(QDialog):
                 self.note.setText("请重新登录。")
 
     def L(self, cn, en):
+        if self.locale.currentData() == "ko":
+            return korean(cn, en)
         return en if self.locale.currentData() == "en" else cn
 
     def change(self):
@@ -735,7 +738,7 @@ class Window(Conversation, Shell, QWidget):
     def template(self):
         steps = blueprint(
             self.e.project.version,
-            "en" if self.english else "zh-CN",
+            self.ui_language,
             live=self.allow.isChecked(),
             demo=self.e.project.demo,
         )

@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 
 from . import __version__
 from .catalog import resource
+from .locale_ui import LOCALES, korean, korean_labels
 from .store import ROOT
 from .transfer_panel import TransferPanel
 from .understand import DEMO
@@ -99,7 +100,7 @@ def shadow(w, amount=23, opacity=21):
     fx = QGraphicsDropShadowEffect(w)
     fx.setOffset(0, 4)
     fx.setBlurRadius(amount)
-    fx.setColor(QColor(0, 0, 0, opacity))
+    fx.setColor(QColor(60, 55, 38, opacity))
     w.setGraphicsEffect(fx)
 
 
@@ -138,13 +139,18 @@ class Shade(QWidget):
 
 class Shell:
     def L(self, cn, en):
+        if self.ui_language == "ko":
+            return korean(cn, en)
         return en if self.english else cn
 
     def demo_name(self, v):
+        if self.ui_language == "ko" and self.e.project.demo:
+            return korean(v)
         return DEMO.get(v, v) if self.english and self.e.project.demo else v
 
     def setup_shell(self):
-        self.english = self.e.store.get("desktop-locale", "zh-CN") == "en"
+        self.ui_language = self.e.store.get("desktop-locale", "zh-CN")
+        self.english = self.ui_language == "en"
         self.setObjectName("root")
         self.setWindowTitle("Tsukuru")
         self.setMinimumSize(840, 620)
@@ -280,8 +286,8 @@ class Shell:
             lambda r: self.action("open", id=r.data(Qt.UserRole))
         )
         self.rec_title = pad(row(label("最近会话", "muted"), None), 12, 7)
-        self.locale = choose({"zh-CN": "简体中文", "en": "English"})
-        self.locale.setCurrentIndex(int(self.english))
+        self.locale = choose(LOCALES)
+        self.locale.setCurrentIndex(max(0, self.locale.findData(self.ui_language)))
         self.locale.setStyleSheet(
             "QComboBox {background:transparent;border:0;padding:6px 13px} QComboBox:hover{background:#ededed}"
         )
@@ -362,7 +368,7 @@ class Shell:
         self.composer = box(self.prompt, self.tools, space=6)
         self.composer.setObjectName("composer")
         self.composer.layout().setContentsMargins(16, 15, 16, 13)
-        shadow(self.composer, 21, 18)
+        shadow(self.composer, 24, 16)
         self.resume = btn("恢复任务", lambda: self.send(resume=True), "go")
         self.pause_export = btn(
             "导出任务摘要",
@@ -736,7 +742,15 @@ class Shell:
                 *(
                     []
                     if self.e.project.legacy
-                    else [(self.L("行走图工坊", "Sprite Forge"), self.open_forge)]
+                    else [
+                        (self.L("行走图工坊", "Sprite Forge"), self.open_forge),
+                        (self.L("插件工坊", "Plugin Workshop"), self.open_plugins),
+                        (
+                            self.L("游戏界面设计", "Game UI designer"),
+                            self.open_ui_designer,
+                        ),
+                        (self.L("素材识别", "Inspect artwork"), self.open_art),
+                    ]
                 ),
                 (self.L("战斗与经济", "Battle & economy"), lambda: self.goto(3)),
                 (self.L("制作计划", "Project plan"), lambda: self.goto(2)),
@@ -922,13 +936,15 @@ class Shell:
         self.dialog.setFocus()
 
     def translated(self, s):
+        if self.ui_language == "ko":
+            return korean(s)
         return EN.get(s, s) if self.english else s
 
     def retranslate(self):
         for w in self.findChildren(QWidget):
             if isinstance(w, (QLabel, QAbstractButton)):
                 s = w.property("cn") or w.text()
-                if s.strip() in EN:
+                if s.strip() in EN or s.strip() in korean_labels():
                     w.setProperty("cn", s)
                     text = s.replace(s.strip(), self.translated(s.strip()))
                     w.setText(
@@ -939,7 +955,7 @@ class Shell:
                     w.setAccessibleName(w.text().strip())
             if isinstance(w, (QLineEdit, QPlainTextEdit)):
                 s = w.property("ph") or w.placeholderText()
-                if s in EN:
+                if s in EN or s in korean_labels():
                     w.setProperty("ph", s)
                     w.setPlaceholderText(self.translated(s))
             if isinstance(w, QTabWidget):
@@ -963,8 +979,13 @@ class Shell:
         self.resize_prompt()
 
     def change_locale(self):
+        old = self.ui_language
+        self.ui_language = self.locale.currentData()
         self.english = self.locale.currentData() == "en"
         self.e.store.save("desktop-locale", self.locale.currentData())
+        if self.ws.language == old and not self.e.store.get("language"):
+            self.ws.language = self.ui_language
+            self.lang.setCurrentIndex(max(0, self.lang.findData(self.ui_language)))
         self.retranslate()
         self.set_local(self.local_mode)
         self.data = dict(self.data, rev=None)
@@ -1034,7 +1055,7 @@ class Shell:
                     self.L("找不到路线", "No path found") if not rows else "",
                 )
             )
-        elif self.english:
+        elif self.ui_language in ("en", "ko"):
             self.report.setPlainText(english_report(r))
         else:
             self.report.setPlainText(describe(r) or "无记录")

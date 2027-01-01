@@ -296,7 +296,8 @@ class ForgeDialog(QDialog):
                     label(self.windowTitle(), "title"),
                     self.meta,
                     None,
-                    btn(L("导入 PNG / JSON", "Import PNG / JSON"), self.browse),
+                    btn("Aseprite", self.ase_menu),
+                    btn(L("导入行走图", "Import sprite"), self.browse),
                 ),
                 (box((left, 1), controls, h=True, space=22), 1),
                 row(
@@ -357,9 +358,35 @@ class ForgeDialog(QDialog):
             timer.start()
             self.pause.setText(self.L("暂停", "Pause"))
 
+    def ase_menu(self):
+        from .aseprite import choose_editor, edit_copy
+
+        menu = QMenu(self)
+        edit = menu.addAction(self.L("编辑副本", "Edit a copy"))
+        edit.setEnabled(self.sheet is not None)
+        reload = menu.addAction(self.L("读回修改", "Reload changes"))
+        reload.setEnabled(hasattr(self, "ase_copy"))
+        action = menu.exec(self.cursor().pos())
+        if not action or not choose_editor(self):
+            return
+        try:
+            if action == edit:
+                self.ase_copy = edit_copy(
+                    self.sheet, getattr(self, "path", None) if self.external else None
+                )
+            else:
+                old = self.name.text()
+                self.open_file(self.ase_copy)
+                self.name.setText(old)
+        except (ValueError, OSError) as e:
+            self.status.setText(str(e))
+
     def browse(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, self.L("导入行走图", "Import sprite"), "", "PNG / JSON (*.png *.json)"
+            self,
+            self.L("导入行走图", "Import sprite"),
+            "",
+            "PNG / JSON / Aseprite (*.png *.json *.ase *.aseprite)",
         )
         if path:
             self.open_file(Path(path))
@@ -369,7 +396,8 @@ class ForgeDialog(QDialog):
         if (
             len(urls) == 1
             and urls[0].isLocalFile()
-            and Path(urls[0].toLocalFile()).suffix.lower() in (".png", ".json")
+            and Path(urls[0].toLocalFile()).suffix.lower()
+            in (".png", ".json", ".ase", ".aseprite")
         ):
             event.acceptProposedAction()
 
@@ -378,6 +406,13 @@ class ForgeDialog(QDialog):
         event.acceptProposedAction()
 
     def open_file(self, path):
+        if path.suffix.lower() in (".ase", ".aseprite"):
+            from .aseprite import choose_editor
+
+            if not choose_editor(self):
+                return
+        if hasattr(self, "ase_copy") and path != self.ase_copy:
+            del self.ase_copy
         self.loading = True
         self.path = path
         self.external = []
