@@ -15,6 +15,12 @@ accounts/
 .env
 .env.*
 /outputs/
+/benchmarks/
+/evaluation/
+/rma/test/agent_audit.py
+/rma/test/agent_comparison.py
+/rma/test/agent_delivery.py
+/rma/test/agent_scenarios.py
 node_modules/
 .venv/
 .ruff_cache/

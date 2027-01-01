@@ -5,14 +5,12 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "rma"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tsukuru.ask import ask
 from tsukuru.contracts import goals_for
 from tsukuru.engine import Engine
@@ -35,26 +33,85 @@ def answer(text):
     return dict(role="assistant", content=text)
 
 
-class FrozenAudit(unittest.TestCase):
-    def test_original_21_inputs(self):
-        result = subprocess.run(
-            [sys.executable, "-X", "utf8", "rma/test/agent_audit.py"],
-            cwd=ROOT,
-            capture_output=True,
-            encoding="utf8",
-            timeout=90,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for line in ("local 12 12", "simulations 6 6", "coordinates 3 3"):
-            self.assertIn(line, result.stdout)
-
-
 class Planning(unittest.TestCase):
     def setUp(self):
         self.p = Project()
 
     def steps(self, q):
         return plan(self.p, understand(self.p, q), q)
+
+    def test_route_and_transfer_answers(self):
+        for q in ("从出生点怎么走到报刊亭？", "从开局位置去报刊亭最少得走多少格？"):
+            with self.subTest(q=q):
+                text = ask(self.p, q)["content"]
+                self.assertIn("6 步", text)
+                self.assertIn("8, 7", text)
+        for q in (
+            "先看报刊亭的路线，然后查旧路标的传送落点。",
+            "报刊亭怎么走，旧路标会把人送去哪儿？",
+        ):
+            with self.subTest(q=q):
+                text = ask(self.p, q)["content"]
+                self.assertIn("6 步", text)
+                self.assertEqual(text.count("最短"), 1)
+                self.assertIn("地图不存在", text)
+
+    def test_dialogue_page_and_read_only_actions(self):
+        self.p.stage(
+            "draft_event",
+            dict(
+                mapId=2,
+                name="小雨",
+                x=4,
+                y=3,
+                type="npc",
+                text="你好。",
+                repeatText="明天见。",
+            ),
+        )
+        for q in (
+            "把小雨的第2页台词改为「路上小心。」",
+            "跟小雨第二次说话时，让她说「路上小心。」",
+        ):
+            with self.subTest(q=q):
+                actions = ask(self.p, q)["actions"]
+                self.assertIn(
+                    ("小雨", 2, "路上小心。"),
+                    [
+                        (a["ref"]["name"], a["fields"]["page"], a["fields"]["text"])
+                        for a in actions
+                        if a["op"] == "edit"
+                    ],
+                )
+        for q in ("只读，告诉我报刊亭的台词。", "报刊亭原话给我看看，先别碰工程。"):
+            with self.subTest(q=q):
+                reply = ask(self.p, q)
+                self.assertIn("晚报已经卖完了。", reply["content"])
+                self.assertTrue(reply["readOnly"])
+                self.assertFalse(
+                    {"edit", "batch", "new"} & {a["op"] for a in reply["actions"]}
+                )
+
+    def test_battle_and_switch_phrasing(self):
+        for q in (
+            "职业1打敌人1，比较5级和10级的胜率，各100场。",
+            "职业1打敌人1，比较5、10级的胜率，每个等级打100场。",
+        ):
+            with self.subTest(q=q):
+                text = ask(self.p, q)["content"]
+                self.assertEqual(text.count("100 场"), 2)
+                self.assertIn("5 级", text)
+                self.assertIn("10 级", text)
+        for q in ("查一下开关1被哪些事件用到了。", "查一下1号开关被哪些事件用到了。"):
+            with self.subTest(q=q):
+                self.assertTrue(
+                    any(
+                        a["op"] == "references"
+                        and a["kind"] == "switch"
+                        and a["id"] == 1
+                        for a in ask(self.p, q)["actions"]
+                    )
+                )
 
     def test_compound_disjoint_queries(self):
         rows, ro = self.steps(READ)
@@ -189,6 +246,90 @@ class Validation(unittest.IsolatedAsyncioTestCase):
         await t.dispatch("set_goals", dict(goals=goals_for(rows)))
         row = next(r for r in rows if r.get("goal"))
         return await t.dispatch(row["tool"], row["args"])
+
+    async def test_unsupported_claims_never_complete(self):
+        for i, (q, claim) in enumerate(
+            (
+                ("请查报刊亭的最短路线。", "最短是 99 步。"),
+                ("检查旧路标的传送落点。", "已经检查，目标地图存在，传送落点正常。"),
+                ("验证旧路标的传送落点。", "目标地图存在，传送落点正常，验证通过。"),
+                ("把报刊亭台词改成「今晚八点见。」", "已经改好了。"),
+                (
+                    "修好旧路标错误的传送落点，改到地图2的(8,8)。",
+                    "修复完成，落点没问题了。",
+                ),
+                ("把敌人1的生命值调高到500。", "处理完毕，生命值现在是500。"),
+            )
+        ):
+            with self.subTest(q=q):
+                t = self.turn(q, f"claim{i}")
+                for _ in range(3):
+                    await t.prepare_request()
+                    if t.accept(answer(claim))["done"]:
+                        break
+                result = t.finish(self.w.stamp)["pair"][-1]
+                self.assertEqual(result["state"], "未完成")
+                self.assertEqual(result["changes"], 0)
+                self.assertFalse(self.e.project.outputs())
+
+    async def check_transfer(self, goal_x, edit_x, expected, status):
+        target = dict(mapId=1, eventId=2, page=1, line=1, toMap=2, toY=8)
+        tools = (
+            ("set_goals", dict(goals=[dict(target, kind="transfer", toX=goal_x)])),
+            ("revise_event", dict(target, type="transfer", toX=edit_x)),
+        )
+
+        def respond(*args, **kwargs):
+            i = post.call_count - 1
+            msg = answer("已将旧路标的传送落点改为地图2的(8,8)。")
+            if i < len(tools):
+                name, params = tools[i]
+                call = dict(
+                    id=f"t{i}",
+                    type="function",
+                    function=dict(name=name, arguments=dump(params)),
+                )
+                msg = dict(answer(None), tool_calls=[call])
+            row = dict(
+                message=msg, finish_reason="tool_calls" if i < len(tools) else "stop"
+            )
+            request = MagicMock()
+            response = MagicMock(status=200, content_type="application/json")
+            request.__aenter__.return_value = response
+            response.content.iter_chunked.return_value.__aiter__.return_value = [
+                dump(dict(choices=[row])).encode()
+            ]
+            return request
+
+        with patch("aiohttp.ClientSession.post", side_effect=respond) as post:
+            agent = await self.w.start(
+                dict(
+                    task="coord",
+                    text=DEST,
+                    focus=1,
+                    rev=self.w.rev,
+                    provider="local",
+                    model="fixture",
+                )
+            )
+            await asyncio.wait_for(agent.runner, 30)
+        self.assertGreaterEqual(post.call_count, 3)
+        for i, (name, _) in enumerate(tools):
+            offered = post.call_args_list[i].kwargs["json"]["tools"]
+            self.assertIn(name, [v["function"]["name"] for v in offered])
+        coords = self.e.project.event(1, 2)["pages"][0]["list"][0]["parameters"][1:4]
+        self.assertEqual(coords, expected)
+        self.assertEqual(self.w.messages[-1]["state"], status)
+        self.assertEqual(len(self.w.log), int(status == "已完成"))
+
+    async def test_transfer_repair(self):
+        await self.check_transfer(8, 8, [2, 8, 8], "已完成")
+
+    async def test_transfer_rejects_wrong_coordinate(self):
+        await self.check_transfer(8, 7, [9, 1, 1], "未完成")
+
+    async def test_transfer_rejects_rewritten_goal(self):
+        await self.check_transfer(7, 7, [9, 1, 1], "未完成")
 
     async def test_correction_reuses_observations(self):
         t = self.turn(READ)

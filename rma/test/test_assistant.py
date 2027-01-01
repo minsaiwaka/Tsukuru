@@ -21,7 +21,6 @@ from tsukuru.review import goal_met
 from tsukuru.store import dump
 from tsukuru.understand import dialogue_blocks, event_ref, understand, valid_ref
 from tsukuru.workspace import Workspace
-from agent_comparison import replay
 
 
 class Understanding(unittest.TestCase):
@@ -244,25 +243,74 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
         self.w = Workspace(self.e, asyncio.Lock())
         await self.w.init("", True)
 
-    async def start(self, text):
+    async def start(self, text, *, sid=None):
         await self.e.call(
             "start",
             body=dict(text=text, task="test", provider="local", model="fixture"),
             history=[],
             log=[],
-            sid=self.w.sid,
+            sid=sid or self.w.sid,
             memory="",
             language="zh-CN",
         )
         return self.e.turn
 
-    async def test_runner(self):
-        r = await replay(self.e, self.w)
-        self.assertEqual(r["readOnlyDrafts"], 0)
-        self.assertTrue(r["stoppedAfterSix"])
-        self.assertFalse(r["wrongEventAccepted"])
-        self.assertTrue(r["rightEventAccepted"])
-        self.assertTrue(all(v["tools"] < 40 for v in r["requests"]))
+    async def step(self, t, name, /, **args):
+        t.prepare()
+        call = dict(
+            id=f"t{t.round}",
+            type="function",
+            function=dict(name=name, arguments=dump(args)),
+        )
+        t.accept(dict(role="assistant", content=None, tool_calls=[call]))
+        return await t.next()
+
+    async def test_request_tool_limit(self):
+        questions = (
+            "报刊亭怎么走？",
+            "验证报刊亭的路线和回访奖励",
+            "查一下全工程传送",
+            "对比职业 1 和敌人 1 的胜率",
+            "把报刊亭的台词改成「晚些再来。」",
+        )
+        for i, question in enumerate(questions):
+            with self.subTest(question=question):
+                t = await self.start(question, sid=f"{self.w.sid}-{i}")
+                try:
+                    self.assertLess(len(t.prepare()["payload"]["tools"]), 40)
+                finally:
+                    await self.e.call("end")
+
+    async def test_read_only_rejects_draft(self):
+        t = await self.start("只检查门厅，别改工程。")
+        await self.step(
+            t, "set_goals", goals=[dict(kind="event", mapId=2, name="售票员", x=8, y=8)]
+        )
+        await self.step(
+            t, "draft_event", type="npc", mapId=2, name="售票员", text="欢迎", x=8, y=8
+        )
+        self.assertEqual(t.p.edits, [])
+
+    async def test_repeated_project_reads_stop(self):
+        t = await self.start("查看工程信息")
+        for _ in range(6):
+            if (await self.step(t, "project"))["done"]:
+                break
+        self.assertTrue(t.state()["done"])
+
+    async def test_route_requires_requested_event(self):
+        for eid in (2, 1):
+            with self.subTest(eventId=eid):
+                t = await self.start("验证报刊亭的路线", sid=f"{self.w.sid}-{eid}")
+                try:
+                    await self.step(t, "route_trials", mapId=1, eventId=eid)
+                    for _ in range(3):
+                        t.prepare()
+                        if t.accept(dict(role="assistant", content="路线通过"))["done"]:
+                            break
+                    self.assertEqual(not t.j["issues"], eid == 1)
+                finally:
+                    await self.e.call("end")
 
     async def test_clarify(self):
         self.e.project.stage(
