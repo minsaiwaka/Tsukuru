@@ -29,6 +29,23 @@
   <a href="https://github.com/minsaiwaka/tsukuru/releases/download/v1.0.3/Tsukuru-1.0.3-windows-x64.exe.sha256">EXE</a>
 </p>
 
+## The Last Fare
+
+*Twelve years ago, the last ferry sank with my sister on board. Tonight, it came back.*
+
+https://github.com/user-attachments/assets/3d2f8eed-e95a-48a1-9bce-27cf57f8618a
+
+**0:02** Start a new project · **0:30** Playtest · [Download video (56 s, 900p MP4)](https://github.com/minsaiwaka/Tsukuru/releases/download/v1.0.3/The-Last-Fare.mp4)
+
+For this short visual novel, I used Tsukuru to link story notes, revise Mina’s dialogue, lay out the title screen and check the project. A custom MV plugin lets you investigate the ticket office. What you do before ringing the bell determines which of three endings you get.
+
+| In Tsukuru | In RPG Maker MV |
+| --- | --- |
+| ![Reviewing the change to Mina’s line](docs/the-last-fare/dialogue.png) | ![Mina offers the last ticket with the revised line](docs/the-last-fare/mina.webp) |
+| ![Positioning the Start button in the title screen designer](docs/the-last-fare/design.png) | ![The finished title screen at Kiri Pier](docs/the-last-fare/title.webp) |
+
+---
+
 Trace a quest through your maps and event pages, from the first conversation to the reward. Check what happens when the player comes back. Tsukuru keeps edits in a draft so you can review the diff before writing to your project.
 
 ![Fogtown Journal with the map and event list open](docs/workspace.png)
