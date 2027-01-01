@@ -3,4 +3,6 @@ cryptography>=45
 Pillow>=11
 PySide6-Essentials>=6.8,<7
 psutil>=6
+numpy>=1.26,<3
+onnxruntime>=1.21,<2; platform_machine == "AMD64" or platform_machine == "x86_64"
 pywin32>=308; sys_platform == "win32"

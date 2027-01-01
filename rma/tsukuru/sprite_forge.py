@@ -238,6 +238,10 @@ def _atlas(root, data):
 def source(path, columns=3):
     """Open an explicit user-selected sheet or a single Forge manifest."""
     path = Path(path)
+    if path.suffix.lower() in (".ase", ".aseprite"):
+        from .aseprite import read
+
+        return read(path, columns)
     if path.suffix.lower() == ".png":
         sheet = load_png(path)
         columns = _num(columns, 3, 32)

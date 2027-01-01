@@ -86,6 +86,16 @@ def build():
         "--exclude-module",
         "tkinter",
     ]
+    for package in (
+        "torch",
+        "tensorflow",
+        "transformers",
+        "scipy",
+        "pandas",
+        "matplotlib",
+        "onnx",
+    ):
+        command.extend(("--exclude-module", package))
     for key in ("resources", "skills", "vendor", "SYSTEM.md", "THIRD_PARTY_NOTICES.md"):
         source = ROOT / "rma" / key
         command += ["--add-data", str(source) + ":" + (key if source.is_dir() else ".")]
